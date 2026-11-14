@@ -114,6 +114,59 @@ class ClienteSchemaApiTests(unittest.TestCase):
         self.assertEqual(resposta.status_code, 200)
         fetch_all_mock.assert_called_once()
 
+    def test_cliente_nao_pode_consultar_outro_cliente_por_id(self):
+        with app.app_context():
+            token = criar_token_acesso(41, "cliente")
+
+        resposta = self.client.get(
+            "/clientes/42",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+
+        self.assertEqual(resposta.status_code, 404)
+
+    @patch("routes.clientes.fetch_all", return_value=[])
+    def test_cliente_so_lista_o_proprio_registro(self, fetch_all_mock):
+        with app.app_context():
+            token = criar_token_acesso(41, "cliente")
+
+        resposta = self.client.get(
+            "/clientes",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+
+        self.assertEqual(resposta.status_code, 200)
+        consulta, parametros = fetch_all_mock.call_args.args
+        self.assertIn("WHERE c.id_cliente = %s", consulta)
+        self.assertEqual(parametros, (41,))
+
+    @patch("routes.clientes.fetch_one", return_value={"id_cliente": 42})
+    def test_cliente_nao_pode_atualizar_outro_cliente(self, fetch_one_mock):
+        with app.app_context():
+            token = criar_token_acesso(41, "cliente")
+
+        resposta = self.client.put(
+            "/clientes/42",
+            headers={"Authorization": f"Bearer {token}"},
+            json={"nome": "Tentativa indevida"},
+        )
+
+        self.assertEqual(resposta.status_code, 404)
+        fetch_one_mock.assert_not_called()
+
+    @patch("routes.clientes.execute_query")
+    def test_cliente_nao_pode_excluir_outro_cliente(self, execute_query_mock):
+        with app.app_context():
+            token = criar_token_acesso(41, "cliente")
+
+        resposta = self.client.delete(
+            "/clientes/42",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+
+        self.assertEqual(resposta.status_code, 404)
+        execute_query_mock.assert_not_called()
+
     @patch("routes.aut._verificar_senha", return_value=(True, False))
     @patch(
         "routes.aut.fetch_one",

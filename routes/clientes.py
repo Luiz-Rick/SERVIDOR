@@ -1,6 +1,6 @@
 from datetime import date
 
-from flask import Blueprint, current_app, jsonify, request
+from flask import Blueprint, current_app, g, jsonify, request
 
 from database import execute_query, execute_transaction, fetch_all, fetch_one
 from routes.jwt_auth import jwt_obrigatorio
@@ -55,13 +55,30 @@ def _serializar_cliente(registro):
     return cliente
 
 
+def _cliente_pode_acessar(id_cliente):
+    """Limita clientes ao próprio registro; equipe mantém acesso operacional."""
+    identidade = getattr(g, "identidade_jwt", {})
+    return (
+        identidade.get("tipo_usuario") != "cliente"
+        or identidade.get("id") == id_cliente
+    )
+
+
 @clientes_bp.route("", methods=["GET"])
 @jwt_obrigatorio
 def listar_clientes():
     try:
-        registros = fetch_all(
-            f"{_CLIENTE_COM_RELACIONAMENTOS} ORDER BY c.id_cliente DESC"
-        )
+        identidade = g.identidade_jwt
+        if identidade["tipo_usuario"] == "cliente":
+            registros = fetch_all(
+                f"{_CLIENTE_COM_RELACIONAMENTOS} "
+                "WHERE c.id_cliente = %s",
+                (identidade["id"],),
+            )
+        else:
+            registros = fetch_all(
+                f"{_CLIENTE_COM_RELACIONAMENTOS} ORDER BY c.id_cliente DESC"
+            )
         return jsonify([_serializar_cliente(registro) for registro in registros]), 200
     except Exception:
         current_app.logger.exception("Falha ao listar clientes")
@@ -71,6 +88,9 @@ def listar_clientes():
 @clientes_bp.route("/<int:id>", methods=["GET"])
 @jwt_obrigatorio
 def buscar_cliente(id):
+    if not _cliente_pode_acessar(id):
+        return jsonify({"error": "Cliente não encontrado"}), 404
+
     try:
         registro = fetch_one(
             f"{_CLIENTE_COM_RELACIONAMENTOS} WHERE c.id_cliente = %s", (id,)
@@ -86,6 +106,9 @@ def buscar_cliente(id):
 @clientes_bp.route("/<int:id>", methods=["PUT"])
 @jwt_obrigatorio
 def atualizar_cliente(id):
+    if not _cliente_pode_acessar(id):
+        return jsonify({"error": "Cliente não encontrado"}), 404
+
     dados = request.get_json(silent=True) or {}
     if not isinstance(dados, dict) or not dados:
         return jsonify({"error": "Nenhum dado para atualizar"}), 400
@@ -241,6 +264,9 @@ def atualizar_cliente(id):
 @clientes_bp.route("/<int:id>", methods=["DELETE"])
 @jwt_obrigatorio
 def excluir_cliente(id):
+    if not _cliente_pode_acessar(id):
+        return jsonify({"error": "Cliente não encontrado"}), 404
+
     try:
         execute_query("DELETE FROM cliente WHERE id_cliente = %s", (id,))
         return jsonify({"message": "Cliente removido com sucesso"}), 200
