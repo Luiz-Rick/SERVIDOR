@@ -48,22 +48,40 @@ def _verificar_senha(senha, senha_armazenada):
 
 
 def _configuracao_recuperacao():
-	mail_server = os.getenv("MAIL_SERVER")
-	mail_username = os.getenv("MAIL_USERNAME")
-	mail_password = os.getenv("MAIL_PASSWORD")
-	mail_sender = os.getenv("MAIL_DEFAULT_SENDER") or mail_username
+	mail_server = (os.getenv("MAIL_SERVER") or "").strip()
+	mail_username = (os.getenv("MAIL_USERNAME") or "").strip()
+	mail_password = (os.getenv("MAIL_PASSWORD") or "").strip()
+	mail_sender = (
+		(os.getenv("MAIL_DEFAULT_SENDER") or "").strip() or mail_username
+	)
 	try:
 		mail_port = int(os.getenv("MAIL_PORT", "587"))
 	except ValueError:
+		current_app.logger.error("MAIL_PORT deve ser um número inteiro")
 		return None
 
 	mail_use_tls = os.getenv("MAIL_USE_TLS", "true").lower() in ("1", "true", "yes")
 	mail_use_ssl = os.getenv("MAIL_USE_SSL", "false").lower() in ("1", "true", "yes")
-	if (
-		not all((mail_server, mail_username, mail_password, mail_sender))
-		or mail_use_tls and mail_use_ssl
-		or not mail_use_tls and not mail_use_ssl
-	):
+	ausentes = [
+		nome
+		for nome, valor in (
+			("MAIL_SERVER", mail_server),
+			("MAIL_USERNAME", mail_username),
+			("MAIL_PASSWORD", mail_password),
+			("MAIL_DEFAULT_SENDER", mail_sender),
+		)
+		if not valor
+	]
+	if ausentes:
+		current_app.logger.error(
+			"Configuração SMTP incompleta; variáveis ausentes: %s",
+			", ".join(ausentes),
+		)
+		return None
+	if mail_use_tls == mail_use_ssl:
+		current_app.logger.error(
+			"Configuração SMTP inválida: habilite TLS ou SSL, mas não ambos"
+		)
 		return None
 
 	return {
