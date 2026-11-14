@@ -1,4 +1,5 @@
 import os
+import secrets
 from datetime import datetime, timedelta, timezone
 from functools import wraps
 from dotenv import load_dotenv
@@ -34,6 +35,7 @@ def criar_token_acesso(usuario_id, tipo_usuario):
         {
             "sub": str(usuario_id),
             "tipo_usuario": tipo_usuario,
+            "jti": secrets.token_urlsafe(24),
             "iat": agora,
             "exp": agora + _TEMPO_EXPIRACAO_TOKEN,
         },
@@ -79,6 +81,9 @@ def jwt_obrigatorio(funcao):
         g.identidade_jwt = {
             "id": int(usuario_id),
             "tipo_usuario": tipo_usuario,
+            "jti": identidade["jti"],
+            "iat": identidade["iat"],
+            "exp": identidade["exp"],
         }
         return funcao(*args, **kwargs)
 

@@ -6,7 +6,7 @@ import secrets
 import smtplib
 import threading
 import time
-from datetime import date
+from datetime import date, datetime, timezone
 from email.message import EmailMessage
 
 from flask import Blueprint, current_app, g, jsonify, request
@@ -474,7 +474,8 @@ def perfil_autenticado():
 			"""
 			SELECT c.id_cliente, c.nome_cliente AS nome, c.cpf,
 				h.numero_registro,
-				c.telefone, e.cidade
+				c.telefone, c.email, e.cidade,
+				e.cep, e.logradouro, e.numero, e.complemento, e.uf
 			FROM cliente c
 			LEFT JOIN registro_habilitacao h ON h.id_cliente = c.id_cliente
 			LEFT JOIN endereco e ON e.id_cliente = c.id_cliente
@@ -491,12 +492,85 @@ def perfil_autenticado():
 				"cpf": cliente["cpf"],
 				"cnh": cliente["numero_registro"] or "",
 				"telefone": cliente["telefone"],
+				"email": cliente.get("email", ""),
 				"cidade": cliente["cidade"] or "",
+				"endereco": {
+					"cep": cliente.get("cep") or "",
+					"logradouro": cliente.get("logradouro") or "",
+					"numero": cliente.get("numero") or "",
+					"complemento": cliente.get("complemento") or "",
+					"cidade": cliente["cidade"] or "",
+					"uf": cliente.get("uf") or "",
+				},
 			}
 		), 200
 	except Exception:
 		current_app.logger.exception("Falha ao carregar perfil autenticado")
 		return jsonify({"error": "Não foi possível carregar o perfil"}), 500
+
+
+@aut_bp.route("/sessoes", methods=["GET"])
+@jwt_obrigatorio
+def sessoes_ativas():
+	"""Retorna a sessão do token atual sem expor dados de outros usuários."""
+	try:
+		identidade = g.identidade_jwt
+		return jsonify(
+			{
+				"sessoes": [
+					{
+						"id": identidade["jti"],
+						"atual": True,
+						"tipo_usuario": identidade["tipo_usuario"],
+						"dispositivo": request.user_agent.string or "Dispositivo atual",
+						"ip": request.remote_addr or "",
+						"criada_em": datetime.fromtimestamp(
+							identidade["iat"], timezone.utc
+						).isoformat(),
+						"expira_em": datetime.fromtimestamp(
+							identidade["exp"], timezone.utc
+						).isoformat(),
+					}
+				]
+			}
+		), 200
+	except (TypeError, ValueError, OverflowError):
+		current_app.logger.exception("Dados de sessão JWT inválidos")
+		return jsonify({"error": "Não foi possível carregar as sessões"}), 500
+
+
+@aut_bp.route("/senha", methods=["POST"])
+@jwt_obrigatorio
+def alterar_senha():
+	dados = request.get_json(silent=True) or {}
+	senha_atual = dados.get("senha_atual")
+	nova_senha = dados.get("nova_senha")
+	if (
+		not isinstance(senha_atual, str)
+		or not isinstance(nova_senha, str)
+		or not senha_atual
+		or len(nova_senha) < 8
+	):
+		return jsonify({"error": "Informe a senha atual e uma nova senha com ao menos 8 caracteres"}), 400
+
+	identidade = g.identidade_jwt
+	if identidade["tipo_usuario"] != "cliente":
+		return jsonify({"error": "A alteração de senha está disponível para clientes"}), 403
+	try:
+		usuario = fetch_one(
+			"SELECT senha_hash FROM cliente WHERE id_cliente = %s AND status_cliente = 'ATIVO'",
+			(identidade["id"],),
+		)
+		if not usuario or not _verificar_senha(senha_atual, usuario["senha_hash"])[0]:
+			return jsonify({"error": "A senha atual está incorreta"}), 401
+		execute_query(
+			"UPDATE cliente SET senha_hash = %s WHERE id_cliente = %s",
+			(generate_password_hash(nova_senha), identidade["id"]),
+		)
+		return jsonify({"message": "Senha alterada com sucesso"}), 200
+	except Exception:
+		current_app.logger.exception("Falha ao alterar senha")
+		return jsonify({"error": "Não foi possível alterar a senha"}), 500
 
 
 @aut_bp.route("/recuperacao", methods=["POST"])
