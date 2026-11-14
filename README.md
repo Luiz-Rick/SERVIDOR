@@ -49,6 +49,16 @@ de credenciais para o projeto.
 `GET /api/status` executa `SELECT 1` no MySQL. Retorna `200` somente quando a
 API e o banco estão disponíveis; caso contrário retorna `503`.
 
+## Aprovação e dashboard administrativo
+
+Novos clientes são gravados como `PENDENTE` e recebem a confirmação por e-mail
+em uma thread de background. Somente funcionários com `perfil =
+ADMINISTRADOR` podem acessar `GET /admin/cadastros`, visualizar documentos
+pelas rotas protegidas e decidir o status com
+`PUT /admin/cadastros/<id_cliente>/status`, enviando `{"status":"aprovado"}`
+ou `{"status":"rejeitado"}`. O endpoint `GET /admin/dashboard` calcula as
+métricas diretamente das tabelas `locacao`, `motocicleta` e `funcionario`.
+
 ## Testes e auditoria
 
 ```powershell

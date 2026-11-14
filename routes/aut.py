@@ -110,6 +110,50 @@ def _enviar_email_recuperacao(email, token, configuracao):
 		servidor.send_message(mensagem)
 
 
+def _enviar_email_cadastro(email, configuracao):
+	mensagem = EmailMessage()
+	mensagem["Subject"] = "Cadastro recebido - Loca Já"
+	mensagem["From"] = configuracao["mail_sender"]
+	mensagem["To"] = email
+	mensagem.set_content(
+		"Daqui a alguns instantes você receberá uma confirmação de criação "
+		"de conta após a validação da nossa equipe."
+	)
+
+	tipo_smtp = smtplib.SMTP_SSL if configuracao["mail_use_ssl"] else smtplib.SMTP
+	with tipo_smtp(
+		configuracao["mail_server"], configuracao["mail_port"], timeout=10
+	) as servidor:
+		if configuracao["mail_use_tls"]:
+			servidor.starttls()
+		servidor.login(
+			configuracao["mail_username"], configuracao["mail_password"]
+		)
+		servidor.send_message(mensagem)
+
+
+def _agendar_email_cadastro(email):
+	configuracao = _configuracao_recuperacao()
+	if configuracao is None:
+		current_app.logger.warning(
+			"Cadastro recebido sem SMTP configurado; e-mail não enviado"
+		)
+		return
+
+	app = current_app._get_current_object()
+
+	def enviar():
+		with app.app_context():
+			try:
+				_enviar_email_cadastro(email, configuracao)
+			except Exception:
+				app.logger.exception(
+					"Falha ao enviar confirmação de cadastro para %s", email
+				)
+
+	threading.Thread(target=enviar, daemon=True).start()
+
+
 def _permitir_requisicao_recuperacao(chave, limite, janela_segundos):
 	agora = time.monotonic()
 	with _lock_rate_limit_recuperacao:
@@ -227,18 +271,6 @@ def cadastrar_cliente():
 	campos_texto = ("nome", "cpf", "rg", "telefone", "email", "senha")
 	if any(not isinstance(dados.get(campo), str) for campo in campos_texto):
 		return jsonify({"error": "Os campos pessoais devem ser textos"}), 400
-	campos_contato_nao_persistidos = [
-		campo
-		for campo in ("nome_contato_emergencia", "telefone_contato_emergencia")
-		if dados.get(campo) not in (None, "")
-	]
-	if campos_contato_nao_persistidos:
-		return jsonify(
-			{
-				"error": "O schema atual não armazena contato de emergência",
-				"campos": campos_contato_nao_persistidos,
-			}
-		), 400
 	if not isinstance(endereco, dict) or not isinstance(habilitacao, dict):
 		return jsonify({"error": "Endereço e habilitação devem ser objetos JSON"}), 400
 	if any(
@@ -291,8 +323,7 @@ def cadastrar_cliente():
 			SELECT email AS valor FROM cliente WHERE email = %s
 			UNION SELECT email FROM funcionario WHERE email = %s
 			UNION SELECT cpf FROM cliente WHERE cpf = %s
-			UNION SELECT numero_registro FROM registro_habilitacao
-				WHERE numero_registro = %s
+			UNION SELECT cnh_numero FROM cliente WHERE cnh_numero = %s
 			LIMIT 1
 			""",
 			(email, email, cpf, habilitacao["numero_registro"].strip()),
@@ -304,46 +335,31 @@ def cadastrar_cliente():
 			(
 				"""
 				INSERT INTO cliente (
-					nome, cpf, rg, data_nascimento, telefone, email, senha_hash
-				) VALUES (%s, %s, %s, %s, %s, %s, %s)
+					nome_cliente, cpf, rg, cnh_numero, cnh_validade,
+					data_nascimento, telefone, email, senha_hash,
+					nome_contato_emergencia, telefone_contato_emergencia,
+					cep, logradouro, numero_endereco, complemento, cidade, uf,
+					status_cliente
+				) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'PENDENTE')
 				""",
 				(
 					dados["nome"].strip(),
 					cpf,
 					dados["rg"].strip(),
+					habilitacao["numero_registro"].strip(),
+					data_validade,
 					data_nascimento,
 					dados["telefone"].strip(),
 					email,
 					generate_password_hash(senha),
-				),
-			),
-			(
-				"""
-				INSERT INTO endereco (
-					id_cliente, cep, logradouro, numero, complemento, cidade, uf
-				)
-				SELECT id_cliente, %s, %s, %s, %s, %s, %s
-				FROM cliente WHERE email = %s
-				""",
-				(*endereco_valores, email),
-			),
-			(
-				"""
-				INSERT INTO registro_habilitacao (
-					id_cliente, numero_registro, categoria, data_validade
-				)
-				SELECT id_cliente, %s, %s, %s
-				FROM cliente WHERE email = %s
-				""",
-				(
-					habilitacao["numero_registro"].strip(),
-					categoria,
-					data_validade,
-					email,
+					dados.get("nome_contato_emergencia", "").strip() or None,
+					dados.get("telefone_contato_emergencia", "").strip() or None,
+					*endereco_valores,
 				),
 			),
 		]
 		cliente_id = execute_transaction(queries)[0]
+		_agendar_email_cadastro(email)
 		return jsonify({"id_cliente": cliente_id, "message": "Cliente cadastrado"}), 201
 	except Exception:
 		current_app.logger.exception("Falha ao cadastrar cliente")
@@ -366,8 +382,7 @@ def login():
 		email = email.strip().lower()
 		usuario = fetch_one(
 			"SELECT id_cliente AS id, nome_cliente AS nome, email, senha_hash, "
-			"status_cliente AS status "
-			"FROM cliente WHERE email = %s",
+			"status_cliente AS status FROM cliente WHERE email = %s",
 			(email,),
 		)
 		tabela = "cliente"
@@ -386,7 +401,7 @@ def login():
 		if not usuario:
 			return jsonify({"error": "E-mail ou senha inválidos"}), 401
 
-		if usuario.get("status") != "ATIVO":
+		if usuario.get("status") not in {"ATIVO", "APROVADO"}:
 			return jsonify({"error": "E-mail ou senha inválidos"}), 401
 
 		senha_valida, senha_legada = _verificar_senha(senha, usuario.get("senha_hash"))
