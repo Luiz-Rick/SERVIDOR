@@ -335,26 +335,45 @@ def cadastrar_cliente():
 			(
 				"""
 				INSERT INTO cliente (
-					nome_cliente, cpf, rg, cnh_numero, cnh_validade,
-					data_nascimento, telefone, email, senha_hash,
-					nome_contato_emergencia, telefone_contato_emergencia,
-					cep, logradouro, numero_endereco, complemento, cidade, uf,
-					status_cliente
-				) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'PENDENTE')
+					nome, cpf, rg, data_nascimento, telefone, email, senha_hash, status
+				) VALUES (%s, %s, %s, %s, %s, %s, %s, 'PENDENTE')
 				""",
 				(
 					dados["nome"].strip(),
 					cpf,
 					dados["rg"].strip(),
-					habilitacao["numero_registro"].strip(),
-					data_validade,
 					data_nascimento,
 					dados["telefone"].strip(),
 					email,
 					generate_password_hash(senha),
-					dados.get("nome_contato_emergencia", "").strip() or None,
-					dados.get("telefone_contato_emergencia", "").strip() or None,
+				),
+			),
+			(
+				"""
+				INSERT INTO endereco (
+					id_cliente, cep, logradouro, numero, complemento, cidade, uf
+				)
+				SELECT id_cliente, %s, %s, %s, %s, %s, %s
+				FROM cliente WHERE email = %s
+				""",
+				(
 					*endereco_valores,
+					email,
+				),
+			),
+			(
+				"""
+				INSERT INTO registro_habilitacao (
+					id_cliente, numero_registro, categoria, data_validade
+				)
+				SELECT id_cliente, %s, %s, %s
+				FROM cliente WHERE email = %s
+				""",
+				(
+					habilitacao["numero_registro"].strip(),
+					categoria,
+					data_validade,
+					email,
 				),
 			),
 		]
