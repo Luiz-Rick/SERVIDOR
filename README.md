@@ -29,8 +29,10 @@ Produção:
 gunicorn -c gunicorn.conf.py app:app
 ```
 
-O Railway fornece `PORT`. O processo usa pool PyMySQL, timeouts explícitos e
-logs em stdout/stderr. O banco nunca é acessado pelo frontend.
+O Railway fornece `PORT`. O processo inicia dois workers por padrão; ajuste
+`WEB_CONCURRENCY` somente se necessário. O processo usa pool PyMySQL,
+timeouts explícitos e logs em stdout/stderr. O banco nunca é acessado pelo
+frontend.
 
 ## Variáveis obrigatórias
 
