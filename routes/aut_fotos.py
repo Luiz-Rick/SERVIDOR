@@ -3,7 +3,7 @@ from pathlib import Path
 from flask import Blueprint, current_app, g, jsonify, request
 from PIL import Image, UnidentifiedImageError
 
-from routes.jwt_auth import jwt_permitido
+from routes.jwt_auth import jwt_upload_cadastro_obrigatorio
 from storage import StorageError, save_file
 aut_fotos_bp = Blueprint("aut_fotos", __name__, url_prefix="/auth")
 
@@ -16,7 +16,7 @@ _EXTENSOES_IMAGEM = {".jpg", ".jpeg", ".png", ".webp"}
 
 
 @aut_fotos_bp.route("/fotos/<int:id_cliente>", methods=["POST"])
-@jwt_permitido("cliente", "funcionario")
+@jwt_upload_cadastro_obrigatorio
 def salvar_fotos_cliente(id_cliente):
     if (
         g.identidade_jwt["tipo_usuario"] == "cliente"

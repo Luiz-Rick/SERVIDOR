@@ -19,7 +19,12 @@ from database import (
 	fetch_one,
 )
 from rate_limit import rate_limit
-from routes.jwt_auth import JWTConfiguracaoError, criar_token_acesso, jwt_obrigatorio
+from routes.jwt_auth import (
+	JWTConfiguracaoError,
+	criar_token_acesso,
+	criar_token_upload_cadastro,
+	jwt_obrigatorio,
+)
 
 aut_bp = Blueprint("aut", __name__, url_prefix="/auth")
 _solicitacoes_recuperacao_por_ip = {}
@@ -149,6 +154,53 @@ def _agendar_email_cadastro(email):
 			except Exception:
 				app.logger.exception(
 					"Falha ao enviar confirmação de cadastro para %s", email
+				)
+
+	threading.Thread(target=enviar, daemon=True).start()
+
+
+def _enviar_email_aprovacao(nome, email, configuracao):
+	mensagem = EmailMessage()
+	mensagem["Subject"] = "Cadastro aprovado - Loca Já"
+	mensagem["From"] = configuracao["mail_sender"]
+	mensagem["To"] = email
+	mensagem.set_content(
+		f"Olá, {nome}!\n\n"
+		"Seu cadastro no Loca Já foi aprovado pela nossa equipe.\n"
+		"Agora você já pode acessar sua conta usando o e-mail e a senha "
+		"informados no cadastro.\n\n"
+		"Obrigado por escolher o Loca Já."
+	)
+
+	tipo_smtp = smtplib.SMTP_SSL if configuracao["mail_use_ssl"] else smtplib.SMTP
+	with tipo_smtp(
+		configuracao["mail_server"], configuracao["mail_port"], timeout=10
+	) as servidor:
+		if configuracao["mail_use_tls"]:
+			servidor.starttls()
+		servidor.login(
+			configuracao["mail_username"], configuracao["mail_password"]
+		)
+		servidor.send_message(mensagem)
+
+
+def _agendar_email_aprovacao(nome, email):
+	configuracao = _configuracao_recuperacao()
+	if configuracao is None:
+		current_app.logger.warning(
+			"Cadastro aprovado sem SMTP configurado; e-mail não enviado"
+		)
+		return
+
+	app = current_app._get_current_object()
+
+	def enviar():
+		with app.app_context():
+			try:
+				_enviar_email_aprovacao(nome, email, configuracao)
+			except Exception:
+				app.logger.exception(
+					"Falha ao enviar aprovação do cadastro para %s", email
 				)
 
 	threading.Thread(target=enviar, daemon=True).start()
@@ -335,8 +387,14 @@ def cadastrar_cliente():
 			(
 				"""
 				INSERT INTO cliente (
-					nome, cpf, rg, data_nascimento, telefone, email, senha_hash, status
-				) VALUES (%s, %s, %s, %s, %s, %s, %s, 'PENDENTE')
+					nome_cliente, cpf, rg, data_nascimento, telefone, email, senha_hash,
+					nome_contato_emergencia, telefone_contato_emergencia,
+					cep, logradouro, numero_endereco, complemento, cidade, uf,
+					cnh_numero, cnh_validade, status_cliente
+				) VALUES (
+					%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
+					%s, %s, 'PENDENTE'
+				)
 				""",
 				(
 					dados["nome"].strip(),
@@ -346,40 +404,26 @@ def cadastrar_cliente():
 					dados["telefone"].strip(),
 					email,
 					generate_password_hash(senha),
-				),
-			),
-			(
-				"""
-				INSERT INTO endereco (
-					id_cliente, cep, logradouro, numero, complemento, cidade, uf
-				)
-				SELECT id_cliente, %s, %s, %s, %s, %s, %s
-				FROM cliente WHERE email = %s
-				""",
-				(
+					(dados.get("nome_contato_emergencia") or "").strip() or None,
+					(dados.get("telefone_contato_emergencia") or "").strip() or None,
 					*endereco_valores,
-					email,
-				),
-			),
-			(
-				"""
-				INSERT INTO registro_habilitacao (
-					id_cliente, numero_registro, categoria, data_validade
-				)
-				SELECT id_cliente, %s, %s, %s
-				FROM cliente WHERE email = %s
-				""",
-				(
 					habilitacao["numero_registro"].strip(),
-					categoria,
 					data_validade,
-					email,
 				),
 			),
 		]
 		cliente_id = execute_transaction(queries)[0]
 		_agendar_email_cadastro(email)
-		return jsonify({"id_cliente": cliente_id, "message": "Cliente cadastrado"}), 201
+		try:
+			token_upload = criar_token_upload_cadastro(cliente_id)
+		except JWTConfiguracaoError:
+			current_app.logger.error("JWT não configurado para envio das fotos")
+			return jsonify({"error": "Autenticação indisponível"}), 503
+		return jsonify({
+			"id_cliente": cliente_id,
+			"upload_token": token_upload,
+			"message": "Cliente cadastrado",
+		}), 201
 	except Exception:
 		current_app.logger.exception("Falha ao cadastrar cliente")
 		return jsonify({"error": "Não foi possível cadastrar o cliente"}), 500

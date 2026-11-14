@@ -6,7 +6,7 @@ from pathlib import Path
 from PIL import Image
 
 from app import app
-from routes.jwt_auth import criar_token_acesso
+from routes.jwt_auth import criar_token_upload_cadastro
 
 
 def imagem_valida(formato):
@@ -24,7 +24,7 @@ class ClienteFotosApiTests(unittest.TestCase):
         self.client = app.test_client()
         with app.app_context():
             self.headers = {
-                "Authorization": f"Bearer {criar_token_acesso(41, 'cliente')}"
+                "Authorization": f"Bearer {criar_token_upload_cadastro(41)}"
             }
 
     def tearDown(self):

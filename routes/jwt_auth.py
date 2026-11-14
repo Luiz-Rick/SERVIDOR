@@ -44,6 +44,22 @@ def criar_token_acesso(usuario_id, tipo_usuario):
     )
 
 
+def criar_token_upload_cadastro(usuario_id):
+    agora = datetime.now(timezone.utc)
+    return jwt.encode(
+        {
+            "sub": str(usuario_id),
+            "tipo_usuario": "cliente",
+            "finalidade": "cadastro_fotos",
+            "jti": secrets.token_urlsafe(24),
+            "iat": agora,
+            "exp": agora + timedelta(minutes=15),
+        },
+        _chave_jwt(),
+        algorithm="HS256",
+    )
+
+
 def jwt_obrigatorio(funcao):
     @wraps(funcao)
     def decorada(*args, **kwargs):
@@ -81,6 +97,7 @@ def jwt_obrigatorio(funcao):
         g.identidade_jwt = {
             "id": int(usuario_id),
             "tipo_usuario": tipo_usuario,
+            "finalidade": identidade.get("finalidade"),
             "jti": identidade["jti"],
             "iat": identidade["iat"],
             "exp": identidade["exp"],
@@ -106,3 +123,21 @@ def jwt_permitido(*tipos):
         return decorada
 
     return decorador
+
+
+def jwt_upload_cadastro_obrigatorio(funcao):
+    @wraps(funcao)
+    def decorada(*args, **kwargs):
+        def verificar_finalidade(*args, **kwargs):
+            identidade = getattr(g, "identidade_jwt", None)
+            if (
+                identidade is None
+                or identidade["tipo_usuario"] != "cliente"
+                or identidade.get("finalidade") != "cadastro_fotos"
+            ):
+                return jsonify({"error": "Token de envio de cadastro inválido"}), 403
+            return funcao(*args, **kwargs)
+
+        return jwt_obrigatorio(verificar_finalidade)(*args, **kwargs)
+
+    return decorada

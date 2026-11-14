@@ -12,6 +12,7 @@ from database import (
     fetch_one,
 )
 from routes.jwt_auth import jwt_permitido
+from routes.aut import _agendar_email_aprovacao
 
 admin_bp = Blueprint("admin", __name__, url_prefix="/admin")
 
@@ -124,6 +125,21 @@ def decidir_cadastro(id_cliente):
             ],
             expected_rowcounts={0: 1},
         )
+        if novo_status == "APROVADO":
+            cadastro = fetch_one(
+                "SELECT nome_cliente, email FROM cliente WHERE id_cliente = %s",
+                (id_cliente,),
+            )
+            if cadastro:
+                _agendar_email_aprovacao(
+                    cadastro["nome_cliente"],
+                    cadastro["email"],
+                )
+            else:
+                current_app.logger.error(
+                    "Cadastro %s aprovado, mas não foi possível localizar o e-mail",
+                    id_cliente,
+                )
         return jsonify({"id": id_cliente, "status": novo_status}), 200
     except TransactionConflictError:
         return jsonify({"error": "Cadastro não encontrado ou já analisado"}), 409

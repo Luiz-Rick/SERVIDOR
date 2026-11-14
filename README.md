@@ -44,6 +44,23 @@ Para Firebase, configure `FIREBASE_CREDENCIAIS` e
 `FIREBASE_STORAGE_BUCKET` como variáveis de ambiente. Não copie arquivos JSON
 de credenciais para o projeto.
 
+Para os e-mails de cadastro recebido e cadastro aprovado, configure no `.env`
+do backend:
+
+```env
+MAIL_SERVER=smtp.gmail.com
+MAIL_PORT=587
+MAIL_USERNAME=locaja.contato@gmail.com
+MAIL_PASSWORD=senha_de_app_do_gmail
+MAIL_DEFAULT_SENDER=locaja.contato@gmail.com
+MAIL_USE_TLS=true
+MAIL_USE_SSL=false
+```
+
+No Gmail, `MAIL_PASSWORD` deve ser uma senha de app de 16 caracteres, não a
+senha normal da conta. Ative a verificação em duas etapas antes de criar a
+senha de app.
+
 ## Health check
 
 `GET /api/status` executa `SELECT 1` no MySQL. Retorna `200` somente quando a

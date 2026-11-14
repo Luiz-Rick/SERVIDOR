@@ -308,23 +308,19 @@ class ClienteSchemaApiTests(unittest.TestCase):
         self.assertEqual(resposta.json["id_cliente"], 41)
         fetch_one.assert_called_once()
         queries = execute_transaction_mock.call_args.args[0]
-        self.assertEqual(len(queries), 3)
+        self.assertEqual(len(queries), 1)
         self.assertIn("senha_hash", queries[0][0])
-        self.assertIn("nome, cpf, rg, data_nascimento", queries[0][0])
-        self.assertNotIn("nome_contato_emergencia", queries[0][0])
-        self.assertEqual(queries[0][1][1:4], ("12345678901", "12.345.678-9", date(1990, 5, 17)))
+        self.assertIn("nome_cliente, cpf, rg, data_nascimento", queries[0][0])
+        self.assertIn("status_cliente", queries[0][0])
+        self.assertEqual(
+            queries[0][1][1:4],
+            ("12345678901", "12.345.678-9", date(1990, 5, 17)),
+        )
         self.assertTrue(check_password_hash(queries[0][1][6], "SenhaSegura123"))
-        self.assertIn("INSERT INTO endereco", queries[1][0])
-        self.assertIn("FROM cliente WHERE email = %s", queries[1][0])
-        self.assertEqual(
-            queries[1][1],
-            ("01000-000", "Rua de Teste", "15", "Apto 2", "Sao Paulo", "SP", "ana@example.com"),
-        )
-        self.assertIn("INSERT INTO registro_habilitacao", queries[2][0])
-        self.assertEqual(
-            queries[2][1],
-            ("12345678901", "AB", date(2030, 5, 17), "ana@example.com"),
-        )
+        self.assertEqual(queries[0][1][9:15], (
+            "01000-000", "Rua de Teste", "15", "Apto 2", "Sao Paulo", "SP",
+        ))
+        self.assertEqual(queries[0][1][15:], ("12345678901", date(2030, 5, 17)))
 
     @patch("routes.aut.execute_transaction")
     @patch("routes.aut.fetch_one", return_value=None)
@@ -384,8 +380,9 @@ class ClienteSchemaApiTests(unittest.TestCase):
         self.assertEqual(resposta.status_code, 201)
         fetch_one.assert_called_once()
         queries = execute_transaction_mock.call_args.args[0]
-        self.assertEqual(len(queries), 3)
-        self.assertNotIn("nome_contato_emergencia", queries[0][0])
+        self.assertEqual(len(queries), 1)
+        self.assertIn("nome_contato_emergencia", queries[0][0])
+        self.assertIn("telefone_contato_emergencia", queries[0][0])
 
     @patch("routes.clientes.fetch_all")
     def test_listagem_retorna_endereco_e_habilitacao_relacionados(self, fetch_all_mock):
