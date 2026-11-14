@@ -431,7 +431,6 @@ def cadastrar_cliente():
 			),
 		]
 		cliente_id = execute_transaction(queries)[0]
-		_agendar_email_cadastro(email)
 		try:
 			token_upload = criar_token_upload_cadastro(cliente_id)
 		except JWTConfiguracaoError:

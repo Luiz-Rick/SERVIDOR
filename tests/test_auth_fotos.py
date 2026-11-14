@@ -2,6 +2,7 @@ import tempfile
 import unittest
 from io import BytesIO
 from pathlib import Path
+from unittest.mock import patch
 
 from PIL import Image
 
@@ -34,7 +35,14 @@ class ClienteFotosApiTests(unittest.TestCase):
         else:
             app.config["UPLOAD_FOLDER"] = self.upload_folder_anterior
 
-    def test_guarda_as_tres_fotos_na_pasta_do_cliente(self):
+    @patch("routes.aut_fotos._agendar_email_cadastro")
+    @patch(
+        "routes.aut_fotos.fetch_one",
+        return_value={"email": "cliente@example.com"},
+    )
+    def test_guarda_as_tres_fotos_na_pasta_do_cliente(
+        self, _fetch_one_mock, _agendar_email_mock
+    ):
         resposta = self.client.post(
             "/auth/fotos/41",
             data={

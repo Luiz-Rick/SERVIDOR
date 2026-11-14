@@ -3,7 +3,9 @@ from pathlib import Path
 from flask import Blueprint, current_app, g, jsonify, request
 from PIL import Image, UnidentifiedImageError
 
+from database import fetch_one
 from routes.jwt_auth import jwt_upload_cadastro_obrigatorio
+from routes.aut import _agendar_email_cadastro
 from storage import StorageError, save_file
 aut_fotos_bp = Blueprint("aut_fotos", __name__, url_prefix="/auth")
 
@@ -64,5 +66,12 @@ def salvar_fotos_cliente(id_cliente):
     except (OSError, StorageError):
         current_app.logger.exception("Falha ao salvar fotos do cliente %s", id_cliente)
         return jsonify({"error": "Não foi possível salvar as fotos"}), 500
+
+    cadastro = fetch_one(
+        "SELECT email FROM cliente WHERE id_cliente = %s AND status_cliente = 'PENDENTE'",
+        (id_cliente,),
+    )
+    if cadastro:
+        _agendar_email_cadastro(cadastro["email"])
 
     return jsonify({"message": "Fotos armazenadas", "arquivos": caminhos}), 201

@@ -28,6 +28,7 @@ app.extensions["firebase_db"] = firebase_db
 app.config["SECRET_KEY"] = os.getenv("FLASK_SECRET_KEY")
 app.config["JWT_SECRET_KEY"] = os.getenv("JWT_SECRET_KEY")
 app.config["MAX_CONTENT_LENGTH"] = int(os.getenv("MAX_UPLOAD_BYTES", str(30 * 1024 * 1024)))
+app.config["UPLOAD_FOLDER"] = os.getenv("UPLOAD_FOLDER") or None
 
 if os.getenv("APP_ENV", "development").lower() == "production":
     configuracoes_ausentes = [

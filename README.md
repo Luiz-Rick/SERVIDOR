@@ -86,8 +86,10 @@ python -m pip install pip-audit
 pip-audit
 ```
 
-Uploads exigem JWT, possuem limite de tamanho e devem usar Firebase Storage em
-produção. O armazenamento local é reservado aos testes.
+Uploads exigem JWT e possuem limite de tamanho. Em produção sem Firebase,
+configure um Volume do Railway montado em `/data` e defina
+`UPLOAD_FOLDER=/data/uploads`; sem um volume, os arquivos locais podem ser
+perdidos durante um novo deploy ou reinício.
 
 O rate limit padrão é local ao processo. Em múltiplos workers, mantenha também
 um rate limit compartilhado no gateway/API platform ou substitua o armazenamento
