@@ -30,6 +30,9 @@ foi sobrescrita. DB_SSL_CA permite TLS com verificação de certificado e hostna
 
 O código de migração **nunca é executado ao importar/iniciar a API**.
 
+O `railpack.json` copia `requirements.lock.txt` antes da instalação no Railway;
+os dois arquivos de dependências precisam estar no repositório publicado.
+
 ## Banco novo e atualização
 
 Para um banco vazio criado previamente com o DB_NAME escolhido:
