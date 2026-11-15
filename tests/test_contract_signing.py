@@ -127,11 +127,14 @@ class ContractSigningTests(unittest.TestCase):
     def acceptance(self, doc):
         stream = BytesIO()
         Image.new("RGB", (320, 320), "#bc9876").save(stream, "JPEG")
+        assinatura = BytesIO()
+        Image.new("RGBA", (200, 80), (0, 0, 0, 255)).save(assinatura, "PNG")
         return {
             "sha256_documento": doc["sha256_documento"],
             "aceito": True,
             "senha": "SenhaTeste123",
             "foto_base64": base64.b64encode(stream.getvalue()).decode(),
+            "assinatura_manuscrita_base64": base64.b64encode(assinatura.getvalue()).decode(),
             "localizacao": {
                 "latitude": -7.12,
                 "longitude": -34.88,

@@ -10,7 +10,7 @@ from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import getSampleStyleSheet
 from reportlab.lib.units import mm
-from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer
+from reportlab.platypus import Image, Paragraph, SimpleDocTemplate, Spacer
 
 VERSION = "locacao-v1-2026-11"
 SOURCE_SHA256 = "c9806e07d5730e62d1ddb67166a352d8f11c4a1506cf09ed98fbf5855373b48e"
@@ -66,7 +66,7 @@ def render(snapshot, receipt=None):
     return render_template("contratos/locacao_v1.html", **snapshot, recibo=receipt)
 
 
-def make_pdf(html):
+def make_pdf(html, signature_image=None):
     stream = BytesIO()
     styles = getSampleStyleSheet()
     styles["BodyText"].fontName = "Helvetica"
@@ -82,6 +82,13 @@ def make_pdf(html):
             )
         ]
         story.extend((Paragraph(escape(value), style), Spacer(1, 2 * mm)))
+
+    if signature_image:
+        story.extend((
+            Spacer(1, 5 * mm),
+            Paragraph('Assinatura manuscrita eletrônica do cliente', styles['Heading2']),
+            Image(BytesIO(signature_image), width=100 * mm, height=35 * mm, kind='proportional'),
+        ))
 
     def footer(canvas, document):
         canvas.setFont("Helvetica", 8)

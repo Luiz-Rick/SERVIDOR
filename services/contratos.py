@@ -465,6 +465,25 @@ def location(value):
     }
 
 
+def handwritten_signature(data):
+    try:
+        if not isinstance(data, str) or len(data) > 1_400_000:
+            raise ValueError()
+        raw = base64.b64decode(data, validate=True)
+        if len(raw) > 1_000_000:
+            raise ValueError()
+        with Image.open(BytesIO(raw)) as img:
+            if img.format != 'PNG' or img.width * img.height > 4_000_000:
+                raise ValueError()
+            img.load()
+            rgba = img.convert('RGBA')
+            if rgba.getchannel('A').getbbox() is None:
+                raise ValueError()
+        return raw
+    except (ValueError, TypeError, OSError, Image.DecompressionBombError):
+        raise ApiError('Desenhe sua assinatura antes de enviar o contrato.') from None
+
+
 def submit(document_id, data):
     if g.identidade_jwt["tipo_usuario"] != "cliente":
         raise ApiError("Somente o próprio cliente pode assinar.", 403)
@@ -473,6 +492,7 @@ def submit(document_id, data):
     secret = password(data.get("senha"))
     geo = location(data.get("localizacao"))
     picture = photo(data.get("foto_base64"))
+    handwritten = handwritten_signature(data.get('assinatura_manuscrita_base64'))
     signing_key()  # Falhar antes de coletar evidências se a autenticação estiver sem chave.
     with transaction() as cur:
         doc = locked_document(cur, document_id)
@@ -509,6 +529,8 @@ def submit(document_id, data):
             "id_cliente": doc["id_cliente"],
             "sha256_documento": doc["sha256_documento"],
             "sha256_foto": sha256(picture),
+            'assinatura_manuscrita_base64': base64.b64encode(handwritten).decode(),
+            'sha256_assinatura_manuscrita': sha256(handwritten),
             "aceite": CONSENT,
             "aceito_em_utc": utcnow().isoformat() + "Z",
             "localizacao": geo,
@@ -579,6 +601,11 @@ def review(signature_id, data):
             picture = unseal(signature_id, "foto", signature["foto_cifrada"])
             if sha256(picture) != evidence["sha256_foto"]:
                 raise ApiError("Integridade da foto inválida.", 409)
+            handwritten = None
+            if evidence.get('assinatura_manuscrita_base64'):
+                handwritten = handwritten_signature(evidence['assinatura_manuscrita_base64'])
+                if sha256(handwritten) != evidence.get('sha256_assinatura_manuscrita'):
+                    raise ApiError('Integridade da assinatura manuscrita inválida.', 409)
             code = secrets.token_urlsafe(32)
             accepted = {
                 **evidence,
@@ -613,7 +640,8 @@ def review(signature_id, data):
                 "<p>Documento apresentado para leitura. Ainda não assinado.</p>", ""
             )
             final_pdf = make_pdf(
-                accepted_html.replace("</body>", receipt_html + "</body>")
+                accepted_html.replace("</body>", receipt_html + "</body>"),
+                signature_image=handwritten,
             )
             manifest = signed_manifest(
                 {
