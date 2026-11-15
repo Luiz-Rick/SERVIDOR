@@ -232,6 +232,41 @@ class ClienteSchemaApiTests(unittest.TestCase):
         )
         verificar_senha_mock.assert_called_once()
 
+    @patch("routes.aut._verificar_senha", side_effect=[(False, False), (True, False)])
+    @patch(
+        "routes.aut.fetch_one",
+        side_effect=[
+            {
+                "id": 41,
+                "nome": "Cliente Duplicado",
+                "email": "duplicado@example.com",
+                "senha_hash": "senha-do-cliente",
+                "status": "ATIVO",
+            },
+            {
+                "id": 7,
+                "nome": "Administrador Duplicado",
+                "email": "duplicado@example.com",
+                "senha_hash": "senha-do-admin",
+                "status": "ATIVO",
+                "perfil": "ADMINISTRADOR",
+            },
+        ],
+    )
+    def test_login_tenta_funcionario_quando_email_de_cliente_tem_senha_diferente(
+        self, fetch_one_mock, verificar_senha_mock
+    ):
+        resposta = self.client.post(
+            "/auth/login",
+            json={"email": "duplicado@example.com", "senha": "SenhaAdmin123"},
+        )
+
+        self.assertEqual(resposta.status_code, 200)
+        self.assertEqual(resposta.json["tipo_usuario"], "funcionario")
+        self.assertEqual(resposta.json["usuario"]["perfil"], "ADMINISTRADOR")
+        self.assertEqual(fetch_one_mock.call_count, 2)
+        self.assertEqual(verificar_senha_mock.call_count, 2)
+
     def test_login_verifica_hash_para_cliente_funcionario_e_administrador(self):
         senha = "SenhaSegura123"
         casos = (

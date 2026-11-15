@@ -490,7 +490,14 @@ def login():
 		tabela = "cliente"
 		tipo = "cliente"
 
-		if not usuario:
+		senha_valida = False
+		senha_legada = False
+		if usuario and usuario.get("status") in {"ATIVO", "APROVADO"}:
+			senha_valida, senha_legada = _verificar_senha(
+				senha, usuario.get("senha_hash")
+			)
+
+		if not senha_valida:
 			usuario = fetch_one(
 				"SELECT id_funcionario AS id, nome_funcionario AS nome, email, "
 				"senha_hash, status_funcionario AS status, perfil "
@@ -506,7 +513,10 @@ def login():
 		if usuario.get("status") not in {"ATIVO", "APROVADO"}:
 			return jsonify({"error": "E-mail ou senha inválidos"}), 401
 
-		senha_valida, senha_legada = _verificar_senha(senha, usuario.get("senha_hash"))
+		if not senha_valida:
+			senha_valida, senha_legada = _verificar_senha(
+				senha, usuario.get("senha_hash")
+			)
 		if not senha_valida:
 			return jsonify({"error": "E-mail ou senha inválidos"}), 401
 
