@@ -165,6 +165,29 @@ class RecuperacaoSenhaApiTests(unittest.TestCase):
     @patch.dict(
         "os.environ",
         {
+            "SERVIDOR_DE_EMAIL": "smtp.example.test",
+            "USUARIO_DE_EMAIL": "sender@example.test",
+            "SENHA_DE_EMAIL": "fake-secret-for-test",
+            "REMETENTE_DE_EMAIL": "sender@example.test",
+            "MAIL_PORT": "587",
+            "MAIL_USE_TLS": "true",
+            "MAIL_USE_SSL": "false",
+        },
+        clear=True,
+    )
+    def test_mail_configuration_accepts_portuguese_environment_aliases(self):
+        from routes.aut import _configuracao_recuperacao
+
+        config = _configuracao_recuperacao()
+
+        self.assertEqual(config["mail_server"], "smtp.example.test")
+        self.assertEqual(config["mail_username"], "sender@example.test")
+        self.assertEqual(config["mail_password"], "fake-secret-for-test")
+        self.assertEqual(config["mail_sender"], "sender@example.test")
+
+    @patch.dict(
+        "os.environ",
+        {
             "MAIL_SERVER": "smtp.example.test",
             "MAIL_PORT": "587",
             "MAIL_USERNAME": "sender@example.test",

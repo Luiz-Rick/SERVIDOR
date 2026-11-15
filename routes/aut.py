@@ -48,15 +48,33 @@ def _verificar_senha(senha, senha_armazenada):
 
 
 def _configuracao_recuperacao():
-	mail_username = (os.getenv("MAIL_USERNAME") or "").strip()
+	mail_username = (
+		os.getenv("MAIL_USERNAME")
+		or os.getenv("USUARIO_DE_EMAIL")
+		or os.getenv("USUARIO_DE-E-MAIL")
+		or os.getenv("MAIL_DEFAULT_SENDER")
+		or ""
+	).strip()
 	mail_password = (
-	    os.getenv("MAIL_PASSWORD") or os.getenv("SENHA_DE-E-MAIL") or ""
+		os.getenv("MAIL_PASSWORD")
+		or os.getenv("SENHA_DE_EMAIL")
+		or os.getenv("SENHA_DE-E-MAIL")
+		or ""
 	).strip()
 	mail_server = (
-	    os.getenv("MAIL_SERVER") or os.getenv("SERVIDOR_DE-E-MAIL") or ""
+		os.getenv("MAIL_SERVER")
+		or os.getenv("SERVIDOR_DE_EMAIL")
+		or os.getenv("SERVIDOR_DE-E-MAIL")
+		or ""
 	).strip()
 	mail_sender = (
-		(os.getenv("MAIL_DEFAULT_SENDER") or "").strip() or mail_username
+		(
+			os.getenv("MAIL_DEFAULT_SENDER")
+			or os.getenv("REMETENTE_DE_EMAIL")
+			or os.getenv("REMETENTE_DE-E-MAIL")
+			or ""
+		).strip()
+		or mail_username
 	)
 	try:
 		mail_port = int(os.getenv("MAIL_PORT", "587"))
@@ -721,7 +739,7 @@ def recuperar_senha():
 				try:
 					_enviar_email_recuperacao(email, token, configuracao)
 				except Exception:
-					current_app.logger.error("Falha ao enviar e-mail de recuperação")
+					current_app.logger.exception("Falha ao enviar e-mail de recuperação")
 					try:
 						execute_query(
 							"""

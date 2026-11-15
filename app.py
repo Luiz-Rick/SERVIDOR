@@ -35,8 +35,12 @@ app.config["UPLOAD_FOLDER"] = os.getenv("UPLOAD_FOLDER") or None
 if os.getenv("APP_ENV", "development").lower() == "production":
     configuracoes_ausentes = [
         nome
-        for nome in ("FLASK_SECRET_KEY", "JWT_SECRET_KEY", "CORS_ORIGINS")
-        if not os.getenv(nome)
+        for nome, valor in (
+            ("FLASK_SECRET_KEY", app.config["SECRET_KEY"]),
+            ("JWT_SECRET_KEY", os.getenv("JWT_SECRET_KEY")),
+            ("CORS_ORIGINS", os.getenv("CORS_ORIGINS")),
+        )
+        if not valor
     ]
     if configuracoes_ausentes:
         raise RuntimeError(

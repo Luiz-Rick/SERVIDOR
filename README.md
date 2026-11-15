@@ -63,6 +63,11 @@ No Gmail, `MAIL_PASSWORD` deve ser uma senha de app de 16 caracteres, não a
 senha normal da conta. Ative a verificação em duas etapas antes de criar a
 senha de app.
 
+`MAIL_USERNAME` deve ser o endereço completo da conta que envia as mensagens.
+Se forem usados nomes de variáveis em português no Railway, o backend também
+aceita `SERVIDOR_DE_EMAIL`, `USUARIO_DE_EMAIL`, `SENHA_DE_EMAIL` e
+`REMETENTE_DE_EMAIL`.
+
 ## Health check
 
 `GET /api/status` executa `SELECT 1` no MySQL. Retorna `200` somente quando a
