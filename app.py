@@ -8,6 +8,7 @@ from flask_cors import CORS
 
 from routes.aut import aut_bp
 from routes.admin import admin_bp
+from routes.anuncios_motos import anuncios_motos_bp
 from routes.aut_fotos import aut_fotos_bp
 from routes.clientes import clientes_bp
 from routes.devolucao import devolucao_bp
@@ -71,6 +72,7 @@ CORS(
 )
 app.register_blueprint(aut_bp)
 app.register_blueprint(admin_bp)
+app.register_blueprint(anuncios_motos_bp)
 app.register_blueprint(aut_fotos_bp)
 app.register_blueprint(clientes_bp)
 app.register_blueprint(funcionarios_bp)
