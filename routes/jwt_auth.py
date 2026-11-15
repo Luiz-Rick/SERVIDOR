@@ -21,6 +21,7 @@ def _chave_jwt():
         or current_app.config.get("SECRET_KEY")
         or os.getenv("JWT_SECRET_KEY")
         or os.getenv("FLASK_SECRET_KEY")
+        or os.getenv("CHAVE_SECRETA_DO_FLASK")
     )
     if not isinstance(chave, str) or not chave:
         raise JWTConfiguracaoError(

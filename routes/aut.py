@@ -48,9 +48,13 @@ def _verificar_senha(senha, senha_armazenada):
 
 
 def _configuracao_recuperacao():
-	mail_server = (os.getenv("MAIL_SERVER") or "").strip()
 	mail_username = (os.getenv("MAIL_USERNAME") or "").strip()
-	mail_password = (os.getenv("MAIL_PASSWORD") or "").strip()
+	mail_password = (
+	    os.getenv("MAIL_PASSWORD") or os.getenv("SENHA_DE-E-MAIL") or ""
+	).strip()
+	mail_server = (
+	    os.getenv("MAIL_SERVER") or os.getenv("SERVIDOR_DE-E-MAIL") or ""
+	).strip()
 	mail_sender = (
 		(os.getenv("MAIL_DEFAULT_SENDER") or "").strip() or mail_username
 	)

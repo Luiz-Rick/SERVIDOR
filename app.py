@@ -25,7 +25,9 @@ from config import get_db_config
 
 app = Flask(__name__)
 app.extensions["firebase_db"] = firebase_db
-app.config["SECRET_KEY"] = os.getenv("FLASK_SECRET_KEY")
+app.config["SECRET_KEY"] = os.getenv("FLASK_SECRET_KEY") or os.getenv(
+    "CHAVE_SECRETA_DO_FLASK"
+)
 app.config["JWT_SECRET_KEY"] = os.getenv("JWT_SECRET_KEY")
 app.config["MAX_CONTENT_LENGTH"] = int(os.getenv("MAX_UPLOAD_BYTES", str(30 * 1024 * 1024)))
 app.config["UPLOAD_FOLDER"] = os.getenv("UPLOAD_FOLDER") or None

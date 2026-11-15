@@ -6,6 +6,16 @@ from dotenv import load_dotenv
 load_dotenv(Path(__file__).with_name(".env"))
 
 
+def _variavel(nome, *aliases):
+    for candidato in (nome, *aliases):
+        if not candidato:
+            continue
+        valor = os.getenv(candidato)
+        if valor is not None:
+            return valor
+    return None
+
+
 _VARIAVEIS_BANCO_OBRIGATORIAS = (
     "DB_HOST",
     "DB_PORT",
@@ -24,7 +34,12 @@ def _inteiro(nome, valor):
 
 def get_db_config():
     ausentes = [
-        nome for nome in _VARIAVEIS_BANCO_OBRIGATORIAS if not os.getenv(nome)
+        nome
+        for nome in _VARIAVEIS_BANCO_OBRIGATORIAS
+        if not _variavel(
+            nome,
+            "NOME_DO_BANCO_DE_DADOS" if nome == "DB_NAME" else None,
+        )
     ]
     if ausentes:
         raise RuntimeError(
@@ -36,7 +51,7 @@ def get_db_config():
         "port": _inteiro("DB_PORT", os.environ["DB_PORT"]),
         "user": os.environ["DB_USER"],
         "password": os.environ["DB_PASSWORD"],
-        "database": os.environ["DB_NAME"],
+        "database": _variavel("DB_NAME", "NOME_DO_BANCO_DE_DADOS"),
         "charset": os.getenv("DB_CHARSET", "utf8mb4"),
     }
     
