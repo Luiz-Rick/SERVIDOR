@@ -2,13 +2,12 @@ import os
 import secrets
 from datetime import datetime, timedelta, timezone
 from functools import wraps
-from dotenv import load_dotenv
 
 import jwt
 from flask import current_app, g, jsonify, request
-load_dotenv()
 
-_TEMPO_EXPIRACAO_TOKEN = timedelta(hours=1)
+from api import ApiError
+from database import fetch_one
 
 
 class JWTConfiguracaoError(RuntimeError):
@@ -16,129 +15,133 @@ class JWTConfiguracaoError(RuntimeError):
 
 
 def _chave_jwt():
-    chave = (
-        current_app.config.get("JWT_SECRET_KEY")
-        or current_app.config.get("SECRET_KEY")
-        or os.getenv("JWT_SECRET_KEY")
-        or os.getenv("FLASK_SECRET_KEY")
-        or os.getenv("CHAVE_SECRETA_DO_FLASK")
-    )
-    if not isinstance(chave, str) or not chave:
-        raise JWTConfiguracaoError(
-            "Configure JWT_SECRET_KEY ou FLASK_SECRET_KEY para habilitar JWT"
-        )
+    chave = current_app.config.get("JWT_SECRET_KEY") or os.getenv("JWT_SECRET_KEY")
+    if not isinstance(chave, str) or len(chave.encode()) < 32:
+        raise JWTConfiguracaoError("JWT_SECRET_KEY deve possuir pelo menos 32 bytes.")
     return chave
 
 
-def criar_token_acesso(usuario_id, tipo_usuario):
+def _token(usuario_id, tipo, finalidade, versao=0):
     agora = datetime.now(timezone.utc)
     return jwt.encode(
         {
             "sub": str(usuario_id),
-            "tipo_usuario": tipo_usuario,
+            "tipo_usuario": tipo,
+            "finalidade": finalidade,
             "jti": secrets.token_urlsafe(24),
+            "versao": versao,
             "iat": agora,
-            "exp": agora + _TEMPO_EXPIRACAO_TOKEN,
+            "exp": agora
+            + timedelta(minutes=15 if finalidade == "cadastro_fotos" else 60),
         },
         _chave_jwt(),
         algorithm="HS256",
     )
 
 
-def criar_token_upload_cadastro(usuario_id):
-    agora = datetime.now(timezone.utc)
-    return jwt.encode(
-        {
-            "sub": str(usuario_id),
-            "tipo_usuario": "cliente",
-            "finalidade": "cadastro_fotos",
-            "jti": secrets.token_urlsafe(24),
-            "iat": agora,
-            "exp": agora + timedelta(minutes=15),
-        },
-        _chave_jwt(),
-        algorithm="HS256",
-    )
+def criar_token_acesso(usuario_id, tipo_usuario, versao=0):
+    return _token(usuario_id, tipo_usuario, "acesso", versao)
 
 
-def jwt_obrigatorio(funcao):
+def criar_token_upload_cadastro(usuario_id, versao=0):
+    return _token(usuario_id, "cliente", "cadastro_fotos", versao)
+
+
+def _proteger(funcao, finalidade):
     @wraps(funcao)
     def decorada(*args, **kwargs):
         try:
             chave = _chave_jwt()
         except JWTConfiguracaoError:
-            current_app.logger.error("JWT não configurado no servidor")
-            return jsonify({"error": "Autenticação indisponível"}), 503
-
-        esquema, separador, token = request.headers.get(
-            "Authorization", ""
-        ).partition(" ")
-        if esquema.lower() != "bearer" or not separador or not token.strip():
-            return jsonify({"error": "Token Bearer obrigatório"}), 401
-
+            return jsonify(error="Autenticação indisponível."), 503
+        esquema, _, token = request.headers.get("Authorization", "").partition(" ")
+        if esquema.lower() != "bearer" or not token:
+            raise ApiError("Token Bearer obrigatório.", 401)
         try:
-            identidade = jwt.decode(
-                token.strip(),
+            claim = jwt.decode(
+                token,
                 chave,
                 algorithms=["HS256"],
-                options={"require": ["exp", "iat", "sub", "tipo_usuario"]},
+                options={
+                    "require": [
+                        "exp",
+                        "iat",
+                        "sub",
+                        "tipo_usuario",
+                        "finalidade",
+                        "jti",
+                        "versao",
+                    ]
+                },
             )
+        except jwt.ExpiredSignatureError:
+            raise ApiError("Token expirado.", 401) from None
         except jwt.InvalidTokenError:
-            return jsonify({"error": "Token inválido ou expirado"}), 401
-
-        usuario_id = identidade["sub"]
-        tipo_usuario = identidade["tipo_usuario"]
+            raise ApiError("Token inválido.", 401) from None
         if (
-            not isinstance(usuario_id, str)
-            or not usuario_id.isdigit()
-            or tipo_usuario not in {"cliente", "funcionario"}
+            not isinstance(claim["sub"], str)
+            or not claim["sub"].isdigit()
+            or int(claim["sub"]) <= 0
+            or claim["tipo_usuario"] not in ("cliente", "funcionario")
+            or not isinstance(claim["jti"], str)
+            or not claim["jti"]
+            or type(claim["versao"]) is not int
         ):
-            return jsonify({"error": "Token inválido ou expirado"}), 401
-
+            raise ApiError("Token inválido.", 401)
+        if claim["finalidade"] != finalidade:
+            raise ApiError("Token não autorizado para esta finalidade.", 403)
+        tipo = claim["tipo_usuario"]
+        if finalidade == "cadastro_fotos" and tipo != "cliente":
+            raise ApiError("Token de envio inválido.", 403)
+        tabela = "cliente" if tipo == "cliente" else "funcionario"
+        idcol = "id_cliente" if tipo == "cliente" else "id_funcionario"
+        statuscol = "status_cliente" if tipo == "cliente" else "status_funcionario"
+        extra = ",perfil" if tipo == "funcionario" else ""
+        row = fetch_one(
+            f"SELECT {idcol} AS id,{statuscol} AS status,versao_token{extra} FROM {tabela} WHERE {idcol}=%s AND NOT EXISTS (SELECT 1 FROM sessao_revogada WHERE jti=%s)",
+            (int(claim["sub"]), claim["jti"]),
+        )
+        allowed = (
+            ("PENDENTE",)
+            if finalidade == "cadastro_fotos"
+            else ("ATIVO", "APROVADO")
+            if tipo == "cliente"
+            else ("ATIVO",)
+        )
+        if (
+            not row
+            or row["status"] not in allowed
+            or row["versao_token"] != claim["versao"]
+        ):
+            raise ApiError("Sessão revogada ou usuário indisponível.", 401)
         g.identidade_jwt = {
-            "id": int(usuario_id),
-            "tipo_usuario": tipo_usuario,
-            "finalidade": identidade.get("finalidade"),
-            "jti": identidade["jti"],
-            "iat": identidade["iat"],
-            "exp": identidade["exp"],
+            "id": int(claim["sub"]),
+            "tipo_usuario": tipo,
+            **{k: claim[k] for k in ("finalidade", "jti", "iat", "exp", "versao")},
+            "perfil": row.get("perfil"),
         }
         return funcao(*args, **kwargs)
 
     return decorada
 
 
+def jwt_obrigatorio(funcao):
+    return _proteger(funcao, "acesso")
+
+
+def jwt_upload_cadastro_obrigatorio(funcao):
+    return _proteger(funcao, "cadastro_fotos")
+
+
 def jwt_permitido(*tipos):
     def decorador(funcao):
         @wraps(funcao)
+        @jwt_obrigatorio
         def decorada(*args, **kwargs):
-            resposta = jwt_obrigatorio(_verificar_tipo)(*args, **kwargs)
-            return resposta
-
-        def _verificar_tipo(*args, **kwargs):
-            identidade = getattr(g, "identidade_jwt", None)
-            if identidade is None or identidade["tipo_usuario"] not in tipos:
-                return jsonify({"error": "Acesso não autorizado"}), 403
+            if g.identidade_jwt["tipo_usuario"] not in tipos:
+                raise ApiError("Acesso não autorizado.", 403)
             return funcao(*args, **kwargs)
 
         return decorada
 
     return decorador
-
-
-def jwt_upload_cadastro_obrigatorio(funcao):
-    @wraps(funcao)
-    def decorada(*args, **kwargs):
-        def verificar_finalidade(*args, **kwargs):
-            identidade = getattr(g, "identidade_jwt", None)
-            if (
-                identidade is None
-                or identidade["tipo_usuario"] != "cliente"
-                or identidade.get("finalidade") != "cadastro_fotos"
-            ):
-                return jsonify({"error": "Token de envio de cadastro inválido"}), 403
-            return funcao(*args, **kwargs)
-
-        return jwt_obrigatorio(verificar_finalidade)(*args, **kwargs)
-
-    return decorada

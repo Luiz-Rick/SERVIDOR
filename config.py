@@ -3,7 +3,18 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
-load_dotenv(Path(__file__).with_name(".env"))
+# Variáveis definidas vazias pelo terminal Windows não devem impedir que o .env
+# local forneça a configuração. Valores efetivos do ambiente continuam tendo
+# prioridade sobre o arquivo.
+for _nome in ("DB_HOST", "DB_PORT", "DB_USER", "DB_PASSWORD", "DB_NAME"):
+    if os.getenv(_nome) == "":
+        os.environ.pop(_nome)
+
+load_dotenv(Path(__file__).with_name(".env"), encoding="utf-8-sig")
+
+
+class ConfigurationError(RuntimeError):
+    pass
 
 
 def _variavel(nome, *aliases):
@@ -29,7 +40,7 @@ def _inteiro(nome, valor):
     try:
         return int(valor)
     except ValueError as erro:
-        raise RuntimeError(f"{nome} deve ser um número inteiro") from erro
+        raise ConfigurationError(f"{nome} deve ser um número inteiro") from erro
 
 
 def get_db_config():
@@ -42,11 +53,11 @@ def get_db_config():
         )
     ]
     if ausentes:
-        raise RuntimeError(
+        raise ConfigurationError(
             "Variáveis obrigatórias do banco ausentes: " + ", ".join(ausentes)
         )
 
-    return {
+    config = {
         "host": os.environ["DB_HOST"],
         "port": _inteiro("DB_PORT", os.environ["DB_PORT"]),
         "user": os.environ["DB_USER"],
@@ -54,4 +65,22 @@ def get_db_config():
         "database": _variavel("DB_NAME", "NOME_DO_BANCO_DE_DADOS"),
         "charset": os.getenv("DB_CHARSET", "utf8mb4"),
     }
-    
+    if os.getenv("DB_SSL_CA"):
+        config.update(
+            ssl_ca=os.environ["DB_SSL_CA"],
+            ssl_verify_cert=True,
+            ssl_verify_identity=True,
+        )
+    return config
+
+
+def validate_auth_config():
+    missing = [
+        name
+        for name in ("JWT_SECRET_KEY", "FLASK_SECRET_KEY")
+        if len((os.getenv(name) or "").encode()) < 32
+    ]
+    if missing:
+        raise ConfigurationError(
+            "Configure chaves com pelo menos 32 bytes: " + ", ".join(missing)
+        )

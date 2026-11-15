@@ -1,46 +1,36 @@
-from flask import Blueprint, jsonify, request
+from flask import Blueprint, g, jsonify
 
-from database import execute_query, fetch_all, fetch_one
+from api import body
+from database import fetch_all
+from routes.jwt_auth import jwt_obrigatorio, jwt_permitido
+from services.locacao import COLUNAS, devolver
 
 devolucao_bp = Blueprint("devolucao", __name__, url_prefix="/devolucoes")
 
 
-@devolucao_bp.route("", methods=["GET"])
+@devolucao_bp.get("")
+@jwt_obrigatorio
 def listar_devolucoes():
-    try:
-        devolucoes = fetch_all("SELECT * FROM devolucao ORDER BY id_devolucao DESC")
-        return jsonify(devolucoes), 200
-    except Exception as e:
-        return jsonify({"error": str(e)}), 500
-
-
-@devolucao_bp.route("", methods=["POST"])
-def criar_devolucao():
-    dados = request.get_json(silent=True) or {}
-    campos = ["id_locacao", "id_funcionario", "quilometragem_final"]
-    faltando = [campo for campo in campos if dados.get(campo) in (None, "")]
-    if faltando:
-        return jsonify({"error": f"Campos obrigatórios faltando: {faltando}"}), 400
-
-    try:
-        devolucao_id = execute_query(
-            """
-            INSERT INTO devolucao (
-                id_locacao, id_funcionario, quilometragem_final,
-                avarias_identificadas, observacoes, valor_avarias,
-                valor_total_adicional, status
-            ) VALUES (%s, %s, %s, %s, %s, %s, %s, 'REALIZADA')
-            """,
-            (
-                dados["id_locacao"],
-                dados["id_funcionario"],
-                dados["quilometragem_final"],
-                bool(dados.get("avarias_identificadas", False)),
-                dados.get("observacoes"),
-                dados.get("valor_avarias", 0),
-                dados.get("valor_total_adicional", 0),
-            ),
+    clause = (
+        " AND id_cliente=%s" if g.identidade_jwt["tipo_usuario"] == "cliente" else ""
+    )
+    params = (g.identidade_jwt["id"],) if clause else ()
+    return jsonify(
+        devolucoes=fetch_all(
+            f"SELECT {COLUNAS} FROM locacao WHERE data_hora_devolucao_real IS NOT NULL"
+            + clause
+            + " ORDER BY id_locacao DESC LIMIT 500",
+            params,
         )
-        return jsonify({"id_devolucao": devolucao_id, "message": "Devolução registrada"}), 201
-    except Exception as e:
-        return jsonify({"error": str(e)}), 500
+    )
+
+
+@devolucao_bp.post("")
+@jwt_permitido("funcionario")
+def criar_devolucao():
+    record = devolver(body())
+    return jsonify(
+        id_devolucao=record["id_locacao"],
+        devolucao=record,
+        message="Devolução registrada",
+    ), 201

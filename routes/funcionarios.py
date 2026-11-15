@@ -1,59 +1,71 @@
-from flask import Blueprint, jsonify, request
+from flask import Blueprint, jsonify
+from werkzeug.security import generate_password_hash
 
-from database import execute_query, fetch_all, fetch_one
+from api import ApiError, audit, body, documento, email, password, text
+from database import fetch_all, fetch_one, transaction
 from routes.admin import administrador_obrigatorio
 
 funcionarios_bp = Blueprint("funcionarios", __name__, url_prefix="/funcionarios")
+COLUNAS = "id_funcionario,nome_funcionario AS nome,cpf,email,telefone,cargo,perfil,nivel_acesso_admin,status_funcionario"
 
 
-@funcionarios_bp.route("", methods=["GET"])
+@funcionarios_bp.get("")
 @administrador_obrigatorio
 def listar_funcionarios():
-    try:
-        funcionarios = fetch_all("SELECT * FROM funcionario ORDER BY id_funcionario DESC")
-        return jsonify(funcionarios), 200
-    except Exception as e:
-        return jsonify({"error": str(e)}), 500
+    return jsonify(
+        fetch_all(
+            f"SELECT {COLUNAS} FROM funcionario ORDER BY id_funcionario DESC LIMIT 500"
+        )
+    )
 
 
-@funcionarios_bp.route("/<int:id>", methods=["GET"])
+@funcionarios_bp.get("/<int:id>")
 @administrador_obrigatorio
 def buscar_funcionario(id):
-    try:
-        funcionario = fetch_one("SELECT * FROM funcionario WHERE id_funcionario = %s", (id,))
-        if not funcionario:
-            return jsonify({"error": "Funcionário não encontrado"}), 404
-        return jsonify(funcionario), 200
-    except Exception as e:
-        return jsonify({"error": str(e)}), 500
+    row = fetch_one(f"SELECT {COLUNAS} FROM funcionario WHERE id_funcionario=%s", (id,))
+    if not row:
+        raise ApiError("Funcionário não encontrado.", 404)
+    return jsonify(row)
 
 
-@funcionarios_bp.route("", methods=["POST"])
+@funcionarios_bp.post("")
 @administrador_obrigatorio
 def criar_funcionario():
-    dados = request.get_json(silent=True) or {}
-    campos = ["nome", "cpf", "email", "senha_hash"]
-    faltando = [campo for campo in campos if not dados.get(campo)]
-    if faltando:
-        return jsonify({"error": f"Campos obrigatórios faltando: {faltando}"}), 400
-
-    try:
-        funcionario_id = execute_query(
-            """
-            INSERT INTO funcionario (
-                nome, cpf, email, senha_hash, telefone, cargo, perfil, status
-            ) VALUES (%s, %s, %s, %s, %s, %s, %s, 'ATIVO')
-            """,
+    data = body()
+    nome = text(data.get("nome"), "nome")
+    cpf = documento(data.get("cpf"), "CPF")
+    address = email(data.get("email"))
+    senha = password(data.get("senha"), minimum=1)
+    if len(senha) < 8:
+        raise ApiError("Senha deve ter ao menos 8 caracteres.")
+    perfil = data.get("perfil", "FUNCIONARIO")
+    if perfil not in ("FUNCIONARIO", "ADMINISTRADOR"):
+        raise ApiError("Perfil inválido.")
+    nivel = data.get(
+        "nivel_acesso_admin", "GERENCIAL" if perfil == "ADMINISTRADOR" else "NENHUM"
+    )
+    if nivel not in (
+        ("GERENCIAL", "TOTAL") if perfil == "ADMINISTRADOR" else ("NENHUM",)
+    ):
+        raise ApiError("Nível inválido.")
+    with transaction() as cur:
+        cur.execute("SELECT 1 FROM cliente WHERE email=%s", (address,))
+        if cur.fetchone():
+            raise ApiError("E-mail já cadastrado.", 409)
+        cur.execute(
+            """INSERT INTO funcionario (nome_funcionario,cpf,email,senha_hash,telefone,cargo,perfil,nivel_acesso_admin)
+         VALUES (%s,%s,%s,%s,%s,%s,%s,%s)""",
             (
-                dados["nome"],
-                dados["cpf"],
-                dados["email"],
-                dados["senha_hash"],
-                dados.get("telefone"),
-                dados.get("cargo"),
-                dados.get("perfil", "FUNCIONARIO"),
+                nome,
+                cpf,
+                address,
+                generate_password_hash(senha),
+                text(data.get("telefone"), "telefone", 20, True),
+                text(data.get("cargo"), "cargo", 80, True),
+                perfil,
+                nivel,
             ),
         )
-        return jsonify({"id_funcionario": funcionario_id, "message": "Funcionário cadastrado"}), 201
-    except Exception as e:
-        return jsonify({"error": str(e)}), 500
+        id = cur.lastrowid
+        audit(cur, "CRIAR_FUNCIONARIO", "funcionario", id)
+    return jsonify(id_funcionario=id, message="Funcionário cadastrado"), 201

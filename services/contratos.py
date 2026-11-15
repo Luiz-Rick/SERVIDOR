@@ -1,0 +1,681 @@
+"""Contrato imutável, aceite autenticado e conclusão após conferência facial."""
+
+import base64
+import hmac
+import json
+import math
+import secrets
+import uuid
+from datetime import timedelta
+from io import BytesIO
+
+from flask import g, request
+from PIL import Image, ImageOps, UnidentifiedImageError
+from werkzeug.security import check_password_hash
+
+from api import ApiError, instant, owner, password, text, utcnow
+from database import transaction
+from services.contract_document import (
+    SOURCE_SHA256,
+    VERSION,
+    make_pdf,
+    render,
+    sha256,
+    text_blocks,
+)
+from services.contract_vault import (
+    canonical,
+    seal,
+    signed_manifest,
+    signing_key,
+    unseal,
+    verify_manifest,
+)
+from services.locacao import get_locked
+
+COMPANY_FIELDS = (
+    "razao_social",
+    "cnpj",
+    "endereco",
+    "representante",
+    "cpf_representante",
+    "atendimento",
+    "emergencia",
+    "canal_privacidade",
+    "contato_privacidade",
+    "foro",
+    "aviso_privacidade",
+    "prazo_retencao",
+)
+CONDITION_FIELDS = (
+    "vistoria",
+    "protecao",
+    "cancelamento",
+    "limite_territorial",
+    "quilometragem",
+    "combustivel",
+)
+CONSENT = "Li e aceito o contrato identificado pelo hash apresentado e autorizo o registro da selfie e da localização para autenticação e comprovação do aceite, conforme o aviso de privacidade apresentado."
+
+
+def identifier(value):
+    if (
+        not isinstance(value, str)
+        or len(value) != 32
+        or any(c not in "0123456789abcdef" for c in value)
+    ):
+        raise ApiError("Identificador de contrato inválido.")
+    return value
+
+
+def rental_binding(rental):
+    return {
+        name: str(rental[name])
+        for name in (
+            "id_locacao",
+            "id_cliente",
+            "id_motocicleta",
+            "codigo_contrato",
+            "data_hora_inicio",
+            "data_hora_devolucao_prevista",
+            "valor_diaria_contratada",
+            "quantidade_diarias",
+            "valor_base_locacao",
+            "valor_franquia_contratada",
+            "valor_caucao",
+            "forma_garantia_caucao",
+        )
+    }
+
+
+def validate_binding(saved, rental):
+    if saved.get("vinculo") != rental_binding(rental):
+        raise ApiError(
+            "Os dados da locação diferem do contrato emitido. Exige revisão antes da assinatura/retirada.",
+            409,
+        )
+
+
+def ensure_signed(cursor, rental):
+    cursor.execute(
+        "SELECT a.*,d.documento_cifrado,d.sha256_documento FROM contrato_assinatura a JOIN contrato_documento d ON d.id_documento=a.id_documento WHERE d.id_locacao=%s AND a.status='ASSINADO' LIMIT 1",
+        (rental["id_locacao"],),
+    )
+    row = cursor.fetchone()
+    if not row:
+        raise ApiError(
+            "Contrato deve estar assinado e com análise facial concluída antes da retirada.",
+            409,
+        )
+    _, _, saved = validated_artifacts(row)
+    validate_binding(saved, rental)
+
+
+def validated_artifacts(row):
+    saved = unpack(row)
+    receipt = json.loads(
+        unseal(row["id_assinatura"], "manifesto", row["manifesto_cifrado"])
+    )
+    pdf = unseal(row["id_assinatura"], "pdf", row["pdf_cifrado"])
+    proof = receipt["dados"]
+    if (
+        not verify_manifest(receipt)
+        or sha256(pdf) != proof["sha256_pdf"]
+        or proof["id_assinatura"] != row["id_assinatura"]
+        or proof["id_documento"] != row["id_documento"]
+        or proof["sha256_documento"] != row["sha256_documento"]
+        or str(proof["id_cliente"]) != saved["vinculo"]["id_cliente"]
+    ):
+        raise ApiError("Integridade ou vínculo da assinatura inválido.", 409)
+    return pdf, receipt, saved
+
+
+def strings(data, fields):
+    if not isinstance(data, dict):
+        raise ApiError("Dados contratuais devem ser um objeto.")
+    result = {name: text(data.get(name), name, 10000) for name in fields}
+    if any("____" in value for value in result.values()):
+        raise ApiError("Preencha os campos contratuais antes de emitir.")
+    return result
+
+
+def access(cursor, document_id, action, signature_id=None, reason=None):
+    identity = g.identidade_jwt
+    cursor.execute(
+        "INSERT INTO contrato_acesso (id_documento,id_assinatura,tipo_usuario,id_usuario,acao,justificativa) VALUES (%s,%s,%s,%s,%s,%s)",
+        (
+            document_id,
+            signature_id,
+            identity["tipo_usuario"],
+            identity["id"],
+            action,
+            reason,
+        ),
+    )
+
+
+def save_company(data):
+    company = strings(data, COMPANY_FIELDS)
+    with transaction() as cur:
+        cur.execute(
+            "INSERT INTO contrato_configuracao (id_configuracao,dados_cifrados,id_funcionario) VALUES (1,%s,%s) ON DUPLICATE KEY UPDATE dados_cifrados=VALUES(dados_cifrados),id_funcionario=VALUES(id_funcionario)",
+            (
+                seal("empresa", "configuracao", canonical(company)),
+                g.identidade_jwt["id"],
+            ),
+        )
+    return company
+
+
+def company():
+    with transaction() as cur:
+        cur.execute(
+            "SELECT dados_cifrados FROM contrato_configuracao WHERE id_configuracao=1"
+        )
+        row = cur.fetchone()
+        return (
+            json.loads(unseal("empresa", "configuracao", row["dados_cifrados"]))
+            if row
+            else None
+        )
+
+
+def prepare_rental(rental_id, data):
+    conditions = strings(data, CONDITION_FIELDS)
+    if data.get("elegibilidade_conferida") is not True:
+        raise ApiError(
+            "A equipe deve conferir a elegibilidade prevista na cláusula 2 antes da emissão."
+        )
+    with transaction() as cur:
+        get_locked(cur, rental_id)
+        cur.execute(
+            "SELECT 1 FROM contrato_documento WHERE id_locacao=%s", (rental_id,)
+        )
+        if cur.fetchone():
+            raise ApiError("Documento já emitido; seus dados são imutáveis.", 409)
+        value = {
+            "condicoes": conditions,
+            "elegibilidade_conferida_por": g.identidade_jwt["id"],
+            "conferido_em": utcnow().isoformat() + "Z",
+        }
+        cur.execute(
+            "INSERT INTO contrato_preparacao (id_locacao,dados_cifrados,id_funcionario) VALUES (%s,%s,%s) ON DUPLICATE KEY UPDATE dados_cifrados=VALUES(dados_cifrados),id_funcionario=VALUES(id_funcionario)",
+            (
+                rental_id,
+                seal(str(rental_id), "preparacao", canonical(value)),
+                g.identidade_jwt["id"],
+            ),
+        )
+
+
+def unpack(row):
+    value = json.loads(
+        unseal(row["id_documento"], "documento", row["documento_cifrado"])
+    )
+    if sha256(base64.b64decode(value["pdf"])) != row["sha256_documento"]:
+        raise ApiError("Integridade do documento inválida.", 409)
+    return value
+
+
+def issue(rental_id):
+    with transaction() as cur:
+        rental, bike = get_locked(cur, rental_id)
+        cur.execute(
+            "SELECT * FROM contrato_documento WHERE id_locacao=%s FOR UPDATE",
+            (rental_id,),
+        )
+        existing = cur.fetchone()
+        if existing:
+            return existing["id_documento"]
+        if rental["status_locacao"] not in ("RESERVA_PENDENTE", "RESERVA_CONFIRMADA"):
+            raise ApiError("Emissão permitida apenas antes da retirada.", 409)
+        cur.execute(
+            "SELECT * FROM cliente WHERE id_cliente=%s", (rental["id_cliente"],)
+        )
+        customer = cur.fetchone()
+        if customer["status_cliente"] not in ("ATIVO", "APROVADO"):
+            raise ApiError("Cadastro não aprovado.", 409)
+        today = utcnow().date()
+        birth = customer["data_nascimento"]
+        if (
+            today.year
+            - birth.year
+            - ((today.month, today.day) < (birth.month, birth.day))
+        ) < 21:
+            raise ApiError("A minuta exige idade mínima de 21 anos.", 409)
+        cur.execute(
+            "SELECT dados_cifrados FROM contrato_configuracao WHERE id_configuracao=1"
+        )
+        config = cur.fetchone()
+        cur.execute(
+            "SELECT dados_cifrados FROM contrato_preparacao WHERE id_locacao=%s",
+            (rental_id,),
+        )
+        preparation = cur.fetchone()
+        if not config or not preparation:
+            raise ApiError(
+                "A equipe precisa cadastrar a locadora e completar as condições/vistoria no banco antes da emissão.",
+                409,
+            )
+        issuer = strings(
+            json.loads(unseal("empresa", "configuracao", config["dados_cifrados"])),
+            COMPANY_FIELDS,
+        )
+        details = json.loads(
+            unseal(str(rental_id), "preparacao", preparation["dados_cifrados"])
+        )
+        for name in (
+            "nome_cliente",
+            "cpf",
+            "rg",
+            "cnh_numero",
+            "cnh_categoria",
+            "telefone",
+            "email",
+            "cep",
+            "logradouro",
+            "numero_endereco",
+            "cidade",
+            "uf",
+        ):
+            if not customer.get(name):
+                raise ApiError(
+                    f"Complete o campo {name} no cadastro antes da emissão.", 409
+                )
+        if (
+            not bike["renavam"]
+            or not customer["cnh_validade"]
+            or customer["cnh_validade"] < rental["data_hora_devolucao_prevista"].date()
+        ):
+            raise ApiError(
+                "Confira o Renavam da moto e a validade da CNH no banco.", 409
+            )
+        address = f"{customer['logradouro']}, {customer['numero_endereco']}, {customer['complemento'] or ''}, {customer['cidade']}/{customer['uf']}, CEP {customer['cep']}"
+        document_id = uuid.uuid4().hex
+        quadro = [
+            ("Número do contrato", rental["codigo_contrato"]),
+            (
+                "Locadora",
+                f"{issuer['razao_social']} — CNPJ {issuer['cnpj']} — {issuer['endereco']}",
+            ),
+            (
+                "Representante da locadora",
+                f"{issuer['representante']} — CPF {issuer['cpf_representante']}",
+            ),
+            ("Locatário", customer["nome_cliente"]),
+            ("CPF / RG", f"{customer['cpf']} / {customer['rg']}"),
+            (
+                "CNH",
+                f"{customer['cnh_numero']} — {customer['cnh_categoria']} — validade {customer['cnh_validade']}",
+            ),
+            ("Endereço", address),
+            ("Telefone / e-mail", f"{customer['telefone']} / {customer['email']}"),
+            (
+                "Veículo",
+                f"{bike['marca']} {bike['modelo']} — placa {bike['placa']} — Renavam {bike['renavam']}",
+            ),
+            (
+                "Período (UTC)",
+                f"{rental['data_hora_inicio']} até {rental['data_hora_devolucao_prevista']}",
+            ),
+            (
+                "Preço",
+                f"R$ {rental['valor_diaria_contratada']} por diária — {rental['quantidade_diarias']} diária(s) — total R$ {rental['valor_base_locacao']}",
+            ),
+            (
+                "Franquia e caução",
+                f"Franquia R$ {rental['valor_franquia_contratada']}; caução R$ {rental['valor_caucao']} via {rental['forma_garantia_caucao']} — estado {rental['status_caucao']}",
+            ),
+            ("Quilometragem registrada da unidade", str(bike["quilometragem_atual"])),
+            (
+                "Atendimento / emergência",
+                f"{issuer['atendimento']} / {issuer['emergencia']}",
+            ),
+        ]
+        conditions = {
+            **details["condicoes"],
+            "Aviso de privacidade": issuer["aviso_privacidade"],
+            "Retenção das evidências": issuer["prazo_retencao"],
+        }
+        snapshot = {
+            "emitente": issuer,
+            "contrato": {"codigo_contrato": rental["codigo_contrato"]},
+            "documento_id": document_id,
+            "versao": VERSION,
+            "quadro": quadro,
+            "condicoes": conditions,
+        }
+        html = render(snapshot)
+        pdf = make_pdf(html)
+        value = {
+            "snapshot": snapshot,
+            "html": html,
+            "pdf": base64.b64encode(pdf).decode(),
+            "destinatario": customer["email"],
+            "nome": customer["nome_cliente"],
+            "fonte_sha256": SOURCE_SHA256,
+            "vinculo": rental_binding(rental),
+        }
+        cur.execute(
+            "INSERT INTO contrato_documento (id_documento,id_locacao,versao_template,documento_cifrado,sha256_documento) VALUES (%s,%s,%s,%s,%s)",
+            (
+                document_id,
+                rental_id,
+                VERSION,
+                seal(document_id, "documento", canonical(value)),
+                sha256(pdf),
+            ),
+        )
+        access(cur, document_id, "EMITIR")
+        return document_id
+
+
+def locked_document(cur, document_id):
+    identifier(document_id)
+    cur.execute(
+        "SELECT d.*,l.id_cliente,l.id_motocicleta,l.status_locacao FROM contrato_documento d JOIN locacao l ON l.id_locacao=d.id_locacao WHERE d.id_documento=%s FOR UPDATE",
+        (document_id,),
+    )
+    return owner(cur.fetchone())
+
+
+def latest(cur, document_id):
+    cur.execute(
+        "SELECT id_assinatura,status,motivo_analise,recebido_em,analisado_em,sha256_pdf FROM contrato_assinatura WHERE id_documento=%s ORDER BY (status IN ('EM_ANALISE','ASSINADO')) DESC,recebido_em DESC,id_assinatura DESC LIMIT 1",
+        (document_id,),
+    )
+    return cur.fetchone()
+
+
+def preview(document_id):
+    with transaction() as cur:
+        doc = locked_document(cur, document_id)
+        saved = unpack(doc)
+        result = {
+            "id_documento": document_id,
+            "id_locacao": doc["id_locacao"],
+            "sha256_documento": doc["sha256_documento"],
+            "texto": "\n\n".join(value for _, value in text_blocks(saved["html"])),
+            "aceite": CONSENT,
+            "assinatura": latest(cur, document_id),
+        }
+        access(cur, document_id, "LER")
+        return result
+
+
+def photo(data):
+    try:
+        if not isinstance(data, str) or len(data) > 7_000_000:
+            raise ValueError()
+        raw = base64.b64decode(data, validate=True)
+        if len(raw) > 5_000_000:
+            raise ValueError()
+        with Image.open(BytesIO(raw)) as image:
+            if (
+                image.format not in ("JPEG", "PNG", "WEBP")
+                or image.width * image.height > 16_000_000
+                or min(image.size) < 160
+            ):
+                raise ValueError()
+            image = ImageOps.exif_transpose(image).convert("RGB")
+            image.thumbnail((1600, 1600))
+            output = BytesIO()
+            image.save(output, "JPEG", quality=90)
+            return output.getvalue()
+    except (
+        ValueError,
+        TypeError,
+        UnidentifiedImageError,
+        OSError,
+        Image.DecompressionBombError,
+    ):
+        raise ApiError(
+            "Envie uma foto JPEG/PNG/WebP válida do rosto, com até 5 MB."
+        ) from None
+
+
+def location(value):
+    if not isinstance(value, dict):
+        raise ApiError("Localização necessária para registrar o aceite.")
+    result = {}
+    for key, low, high in (
+        ("latitude", -90, 90),
+        ("longitude", -180, 180),
+        ("precisao_metros", 0, 10000),
+    ):
+        item = value.get(key)
+        if (
+            type(item) not in (float, int)
+            or not math.isfinite(item)
+            or not low <= item <= high
+        ):
+            raise ApiError("Localização inválida.")
+        result[key] = item
+    captured = instant(value.get("capturada_em"), "capturada_em")
+    if (
+        not utcnow() - timedelta(minutes=5)
+        <= captured
+        <= utcnow() + timedelta(seconds=30)
+    ):
+        raise ApiError("Capture novamente a localização antes de assinar.")
+    return {
+        **result,
+        "capturada_em": captured.isoformat() + "Z",
+        "origem": "declarada_pelo_dispositivo",
+    }
+
+
+def submit(document_id, data):
+    if g.identidade_jwt["tipo_usuario"] != "cliente":
+        raise ApiError("Somente o próprio cliente pode assinar.", 403)
+    if data.get("aceito") is not True:
+        raise ApiError("O aceite expresso do contrato é obrigatório.")
+    secret = password(data.get("senha"))
+    geo = location(data.get("localizacao"))
+    picture = photo(data.get("foto_base64"))
+    signing_key()  # Falhar antes de coletar evidências se a autenticação estiver sem chave.
+    with transaction() as cur:
+        doc = locked_document(cur, document_id)
+        if doc["status_locacao"] not in ("RESERVA_PENDENTE", "RESERVA_CONFIRMADA"):
+            raise ApiError("Contrato indisponível para assinatura.", 409)
+        if not hmac.compare_digest(
+            str(data.get("sha256_documento", "")), doc["sha256_documento"]
+        ):
+            raise ApiError(
+                "Documento diferente do apresentado. Atualize a leitura.", 409
+            )
+        cur.execute(
+            "SELECT senha_hash,status_cliente,versao_token FROM cliente WHERE id_cliente=%s",
+            (doc["id_cliente"],),
+        )
+        customer = cur.fetchone()
+        try:
+            password_ok = check_password_hash(customer["senha_hash"], secret)
+        except (ValueError, TypeError):
+            password_ok = False
+        if (
+            customer["status_cliente"] not in ("ATIVO", "APROVADO")
+            or customer["versao_token"] != g.identidade_jwt["versao"]
+            or not password_ok
+        ):
+            raise ApiError("Não foi possível confirmar a senha e a sessão.", 401)
+        previous = latest(cur, document_id)
+        if previous and previous["status"] in ("EM_ANALISE", "ASSINADO"):
+            return previous
+        signature_id = uuid.uuid4().hex
+        evidence = {
+            "id_documento": document_id,
+            "id_assinatura": signature_id,
+            "id_cliente": doc["id_cliente"],
+            "sha256_documento": doc["sha256_documento"],
+            "sha256_foto": sha256(picture),
+            "aceite": CONSENT,
+            "aceito_em_utc": utcnow().isoformat() + "Z",
+            "localizacao": geo,
+            "ip": request.remote_addr,
+            "agente": request.headers.get("User-Agent", "")[:500],
+            "autenticacao": "senha_revalidada_e_sessao_jwt",
+            "jti_sha256": sha256(g.identidade_jwt["jti"].encode()),
+        }
+        cur.execute(
+            "INSERT INTO contrato_assinatura (id_assinatura,id_documento,foto_cifrada,evidencia_cifrada) VALUES (%s,%s,%s,%s)",
+            (
+                signature_id,
+                document_id,
+                seal(signature_id, "foto", picture),
+                seal(signature_id, "evidencia", canonical(evidence)),
+            ),
+        )
+        access(cur, document_id, "ACEITAR_EM_ANALISE", signature_id)
+        return {"id_assinatura": signature_id, "status": "EM_ANALISE"}
+
+
+def review(signature_id, data):
+    identifier(signature_id)
+    approved = data.get("aprovado")
+    if type(approved) is not bool:
+        raise ApiError("Informe a decisão da análise.")
+    reason = text(data.get("motivo"), "motivo", 500)
+    if approved and data.get("comparacao_documento_confirmada") is not True:
+        raise ApiError(
+            "Confirme a comparação facial com documento e a conferência da identidade."
+        )
+    with transaction() as cur:
+        cur.execute(
+            "SELECT d.id_locacao FROM contrato_assinatura a JOIN contrato_documento d ON d.id_documento=a.id_documento WHERE a.id_assinatura=%s",
+            (signature_id,),
+        )
+        target = cur.fetchone()
+        if not target:
+            raise ApiError("Assinatura não encontrada.", 404)
+        rental, _ = get_locked(cur, target["id_locacao"])
+        cur.execute(
+            "SELECT * FROM contrato_assinatura WHERE id_assinatura=%s FOR UPDATE",
+            (signature_id,),
+        )
+        signature = cur.fetchone()
+        doc = locked_document(cur, signature["id_documento"])
+        if signature["status"] != "EM_ANALISE":
+            raise ApiError("Análise já concluída; evidências são imutáveis.", 409)
+        if rental["status_locacao"] not in ("RESERVA_PENDENTE", "RESERVA_CONFIRMADA"):
+            raise ApiError(
+                "Reserva cancelada ou indisponível para concluir assinatura.", 409
+            )
+        if approved:
+            saved = unpack(doc)
+            validate_binding(saved, rental)
+            evidence = json.loads(
+                unseal(signature_id, "evidencia", signature["evidencia_cifrada"])
+            )
+            if (
+                evidence["id_documento"] != doc["id_documento"]
+                or evidence["id_assinatura"] != signature_id
+                or evidence["id_cliente"] != rental["id_cliente"]
+                or evidence["sha256_documento"] != doc["sha256_documento"]
+            ):
+                raise ApiError(
+                    "Evidências não correspondem ao cliente/documento apresentado.", 409
+                )
+            picture = unseal(signature_id, "foto", signature["foto_cifrada"])
+            if sha256(picture) != evidence["sha256_foto"]:
+                raise ApiError("Integridade da foto inválida.", 409)
+            code = secrets.token_urlsafe(32)
+            accepted = {
+                **evidence,
+                "validado_em_utc": utcnow().isoformat() + "Z",
+                "metodo_validacao": "CONFERENCIA_HUMANA_DOCUMENTO",
+                "id_analista": g.identidade_jwt["id"],
+                "motivo": reason,
+                "codigo_validacao": code,
+            }
+            receipt = {
+                "Cliente": saved["nome"],
+                "Aceite UTC": evidence["aceito_em_utc"],
+                "Validação UTC": accepted["validado_em_utc"],
+                "Localização informada pelo aparelho": json.dumps(
+                    evidence["localizacao"], ensure_ascii=False
+                ),
+                "IP registrado": evidence["ip"],
+                "Autenticação": evidence["autenticacao"],
+                "Validação facial": "Conferência humana com documento; sem prova de vida automatizada",
+                "SHA-256 do documento aceito": doc["sha256_documento"],
+                "Identificador da assinatura": signature_id,
+                "Código de verificação": code,
+                "Hash SHA-256 da evidência facial": evidence["sha256_foto"],
+            }
+            # Preserva o HTML exato apresentado; não reaplica template que possa ter mudado.
+            from html import escape
+
+            receipt_html = "<h2>Recibo de assinatura eletrônica</h2>" + "".join(
+                f"<p>{escape(str(k))}: {escape(str(v))}</p>" for k, v in receipt.items()
+            )
+            accepted_html = saved["html"].replace(
+                "<p>Documento apresentado para leitura. Ainda não assinado.</p>", ""
+            )
+            final_pdf = make_pdf(
+                accepted_html.replace("</body>", receipt_html + "</body>")
+            )
+            manifest = signed_manifest(
+                {
+                    **accepted,
+                    "sha256_pdf": sha256(final_pdf),
+                    "versao_template": doc["versao_template"],
+                }
+            )
+            cur.execute(
+                "UPDATE contrato_assinatura SET status='ASSINADO',pdf_cifrado=%s,manifesto_cifrado=%s,sha256_pdf=%s,codigo_validacao_hash=%s,metodo_validacao='CONFERENCIA_HUMANA_DOCUMENTO',id_funcionario_analise=%s,motivo_analise=%s,analisado_em=UTC_TIMESTAMP() WHERE id_assinatura=%s",
+                (
+                    seal(signature_id, "pdf", final_pdf),
+                    seal(signature_id, "manifesto", canonical(manifest)),
+                    sha256(final_pdf),
+                    sha256(code.encode()),
+                    g.identidade_jwt["id"],
+                    reason,
+                    signature_id,
+                ),
+            )
+            cur.execute(
+                "INSERT INTO contrato_email (id_email,id_assinatura) VALUES (%s,%s)",
+                (uuid.uuid4().hex, signature_id),
+            )
+        else:
+            cur.execute(
+                "UPDATE contrato_assinatura SET status='REJEITADA',id_funcionario_analise=%s,motivo_analise=%s,analisado_em=UTC_TIMESTAMP() WHERE id_assinatura=%s",
+                (g.identidade_jwt["id"], reason, signature_id),
+            )
+        access(
+            cur,
+            doc["id_documento"],
+            "APROVAR" if approved else "REJEITAR",
+            signature_id,
+            reason,
+        )
+        return {
+            "status": "ASSINADO" if approved else "REJEITADA",
+            "email": "PENDENTE" if approved else None,
+        }
+
+
+def artifact(document_id, signed=False, manifest=False):
+    with transaction() as cur:
+        doc = locked_document(cur, document_id)
+        if not signed:
+            content = base64.b64decode(unpack(doc)["pdf"])
+        else:
+            cur.execute(
+                "SELECT * FROM contrato_assinatura WHERE id_documento=%s AND status='ASSINADO' LIMIT 1",
+                (document_id,),
+            )
+            row = cur.fetchone()
+            if not row:
+                raise ApiError("Contrato ainda não foi assinado e validado.", 409)
+            pdf, receipt, _ = validated_artifacts(
+                {
+                    **row,
+                    "documento_cifrado": doc["documento_cifrado"],
+                    "sha256_documento": doc["sha256_documento"],
+                }
+            )
+            content = canonical(receipt) if manifest else pdf
+        access(cur, document_id, "BAIXAR_MANIFESTO" if manifest else "BAIXAR_PDF")
+        return content

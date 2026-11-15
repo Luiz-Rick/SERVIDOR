@@ -1,6 +1,7 @@
 import os
 import queue
 import threading
+from contextlib import contextmanager
 
 import pymysql
 
@@ -46,7 +47,11 @@ class _ConnectionPool:
             connection = self._get_available()
             if connection is None:
                 connection = self._create()
-            connection.ping(reconnect=True)
+            try:
+                connection.ping(reconnect=False)
+            except pymysql.MySQLError:
+                connection.close()
+                connection = self._create()
             return _PooledConnection(self, connection)
         except Exception:
             self._slots.release()
@@ -63,7 +68,9 @@ class _ConnectionPool:
         try:
             return max(1, int(os.getenv("DB_CONNECT_TIMEOUT", "5")))
         except ValueError as erro:
-            raise RuntimeError("DB_CONNECT_TIMEOUT deve ser um número inteiro") from erro
+            raise RuntimeError(
+                "DB_CONNECT_TIMEOUT deve ser um número inteiro"
+            ) from erro
 
     def _create(self):
         configuracao = get_db_config()
@@ -74,10 +81,13 @@ class _ConnectionPool:
             read_timeout=max(1, int(os.getenv("DB_READ_TIMEOUT", "5"))),
             write_timeout=max(1, int(os.getenv("DB_WRITE_TIMEOUT", "5"))),
             autocommit=False,
+            init_command="SET time_zone = '+00:00'",
         )
 
     def release(self, connection):
         try:
+            # Inclusive SELECT inicia transação com autocommit=False.
+            connection.rollback()
             connection.ping(reconnect=False)
             self._connections.put_nowait(connection)
         except (queue.Full, pymysql.MySQLError):
@@ -120,6 +130,25 @@ def execute_query(query, params=()):
             cursor.execute(query, params)
             conn.commit()
             return cursor.lastrowid
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
+@contextmanager
+def transaction():
+    """Checagens, locks e escritas usam a mesma conexão até commit/rollback."""
+    conn = get_db_connection()
+    try:
+        conn.begin()
+        with conn.cursor() as cursor:
+            yield cursor
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
     finally:
         conn.close()
 

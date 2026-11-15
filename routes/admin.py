@@ -5,14 +5,14 @@ from pathlib import Path
 
 from flask import Blueprint, current_app, g, jsonify, redirect, request, send_file
 
+from api import ApiError, audit, body, text
 from database import (
-    TransactionConflictError,
-    execute_transaction,
     fetch_all,
     fetch_one,
+    transaction,
 )
-from routes.jwt_auth import jwt_permitido
 from routes.aut import _agendar_email_aprovacao
+from routes.jwt_auth import jwt_permitido
 
 admin_bp = Blueprint("admin", __name__, url_prefix="/admin")
 
@@ -27,16 +27,7 @@ def administrador_obrigatorio(funcao):
     @wraps(funcao)
     @jwt_permitido("funcionario")
     def decorada(*args, **kwargs):
-        funcionario = fetch_one(
-            "SELECT perfil, status_funcionario FROM funcionario "
-            "WHERE id_funcionario = %s",
-            (g.identidade_jwt["id"],),
-        )
-        if (
-            not funcionario
-            or funcionario["perfil"] != "ADMINISTRADOR"
-            or funcionario["status_funcionario"] != "ATIVO"
-        ):
+        if g.identidade_jwt.get("perfil") != "ADMINISTRADOR":
             return jsonify({"error": "Acesso restrito a administradores"}), 403
         return funcao(*args, **kwargs)
 
@@ -94,7 +85,9 @@ def listar_cadastros():
             """,
             parametros,
         )
-        return jsonify({"cadastros": [_serializar_cadastro(registro) for registro in registros]})
+        return jsonify(
+            {"cadastros": [_serializar_cadastro(registro) for registro in registros]}
+        )
     except Exception:
         current_app.logger.exception("Falha ao listar cadastros pendentes")
         return jsonify({"error": "Não foi possível carregar os cadastros"}), 500
@@ -103,49 +96,31 @@ def listar_cadastros():
 @admin_bp.route("/cadastros/<int:id_cliente>/status", methods=["PUT"])
 @administrador_obrigatorio
 def decidir_cadastro(id_cliente):
-    dados = request.get_json(silent=True) or {}
-    status = dados.get("status")
-    mapa_status = {"aprovado": "APROVADO", "rejeitado": "REJEITADO"}
-    novo_status = mapa_status.get(status)
-    if novo_status is None:
-        return jsonify({"error": "Informe status aprovado ou rejeitado"}), 400
 
-    try:
-        execute_transaction(
-            [
-                (
-                    """
-                    UPDATE cliente
-                    SET status_cliente = %s, data_analise = CURRENT_TIMESTAMP,
-                        id_funcionario_analise = %s
-                    WHERE id_cliente = %s AND status_cliente = 'PENDENTE'
-                    """,
-                    (novo_status, g.identidade_jwt["id"], id_cliente),
-                )
-            ],
-            expected_rowcounts={0: 1},
+    status = text(body().get("status"), "status", 20)
+    novo_status = {"aprovado": "APROVADO", "rejeitado": "REJEITADO"}.get(status)
+    if not novo_status:
+        raise ApiError("Informe status aprovado ou rejeitado.")
+    with transaction() as cur:
+        cur.execute(
+            "SELECT nome_cliente,email,status_cliente,documentos_enviados FROM cliente WHERE id_cliente=%s FOR UPDATE",
+            (id_cliente,),
         )
-        if novo_status == "APROVADO":
-            cadastro = fetch_one(
-                "SELECT nome_cliente, email FROM cliente WHERE id_cliente = %s",
-                (id_cliente,),
+        cadastro = cur.fetchone()
+        if not cadastro or cadastro["status_cliente"] != "PENDENTE":
+            raise ApiError("Cadastro não encontrado ou já analisado.", 409)
+        if novo_status == "APROVADO" and not cadastro["documentos_enviados"]:
+            raise ApiError(
+                "Envio completo dos documentos é necessário para aprovação.", 409
             )
-            if cadastro:
-                _agendar_email_aprovacao(
-                    cadastro["nome_cliente"],
-                    cadastro["email"],
-                )
-            else:
-                current_app.logger.error(
-                    "Cadastro %s aprovado, mas não foi possível localizar o e-mail",
-                    id_cliente,
-                )
-        return jsonify({"id": id_cliente, "status": novo_status}), 200
-    except TransactionConflictError:
-        return jsonify({"error": "Cadastro não encontrado ou já analisado"}), 409
-    except Exception:
-        current_app.logger.exception("Falha ao decidir cadastro %s", id_cliente)
-        return jsonify({"error": "Não foi possível atualizar o cadastro"}), 500
+        cur.execute(
+            "UPDATE cliente SET status_cliente=%s,data_analise=CURRENT_TIMESTAMP,id_funcionario_analise=%s WHERE id_cliente=%s",
+            (novo_status, g.identidade_jwt["id"], id_cliente),
+        )
+        audit(cur, novo_status, "cliente", id_cliente)
+    if novo_status == "APROVADO":
+        _agendar_email_aprovacao(cadastro["nome_cliente"], cadastro["email"])
+    return jsonify(id=id_cliente, status=novo_status)
 
 
 @admin_bp.route("/cadastros/<int:id_cliente>/documentos/<tipo>", methods=["GET"])
@@ -155,8 +130,10 @@ def obter_documento(id_cliente, tipo):
     if coluna is None:
         return jsonify({"error": "Documento inválido"}), 404
 
-    upload_folder = os.getenv("UPLOAD_FOLDER") or current_app.config.get("UPLOAD_FOLDER")
-    base = _DOCUMENTOS[tipo]
+    upload_folder = os.getenv("UPLOAD_FOLDER") or current_app.config.get(
+        "UPLOAD_FOLDER"
+    )
+    base = tipo
     if not upload_folder:
         try:
             from firebase_admin import storage
@@ -198,10 +175,10 @@ def dashboard():
             """
             SELECT
                 COUNT(CASE WHEN status_locacao = 'FINALIZADA'
-                    AND data_hora_devolucao_real >= DATE_FORMAT(CURRENT_DATE, '%Y-%m-01')
+                    AND data_hora_devolucao_real >= DATE_FORMAT(CURRENT_DATE, '%%Y-%%m-01')
                     THEN 1 END) AS vendas_mes,
                 COALESCE(SUM(CASE WHEN status_locacao = 'FINALIZADA'
-                    AND data_hora_devolucao_real >= DATE_FORMAT(CURRENT_DATE, '%Y-%m-01')
+                    AND data_hora_devolucao_real >= DATE_FORMAT(CURRENT_DATE, '%%Y-%%m-01')
                     THEN valor_total_final ELSE 0 END), 0) AS receita_mes
             FROM locacao
             """
