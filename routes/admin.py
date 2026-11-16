@@ -5,7 +5,7 @@ from pathlib import Path
 
 from flask import Blueprint, current_app, g, jsonify, redirect, request, send_file
 
-from api import ApiError, audit, body, text
+from api import ApiError, audit, body, integer, money, text
 from database import (
     fetch_all,
     fetch_one,
@@ -32,6 +32,53 @@ def administrador_obrigatorio(funcao):
         return funcao(*args, **kwargs)
 
     return decorada
+
+
+@admin_bp.get('/frota')
+@administrador_obrigatorio
+def frota_listar():
+    return jsonify(motos=fetch_all("SELECT m.id_motocicleta,m.id_modelo,m.placa,m.marca,m.modelo,m.status_motocicleta FROM motocicleta m ORDER BY m.id_motocicleta DESC"))
+
+
+@admin_bp.post('/frota')
+@administrador_obrigatorio
+def frota_criar():
+    data = body()
+    anuncio_id = text(data.get('id_anuncio'), 'id_anuncio', 80)
+    marca = text(data.get('marca'), 'marca', 50)
+    modelo = text(data.get('modelo'), 'modelo', 100)
+    placa = text(data.get('placa'), 'placa', 10).upper()
+    ano = integer(data.get('ano_fabricacao'), 'ano_fabricacao', 1900, 2200)
+    renavam = text(data.get('renavam'), 'renavam', 15)
+    chassi = text(data.get('chassi'), 'chassi', 20, True)
+    cor = text(data.get('cor'), 'cor', 30, True)
+    franquia = money(data.get('valor_franquia_padrao', 0), 'valor_franquia_padrao')
+    with transaction() as cur:
+        cur.execute('SELECT * FROM anuncio_moto WHERE id_anuncio=%s FOR UPDATE', (anuncio_id,))
+        anuncio = cur.fetchone()
+        if not anuncio or not anuncio['ativo'] or not anuncio['disponivel_para_aluguel']:
+            raise ApiError('Salve e ative o anúncio para aluguel antes de adicionar unidades.', 409)
+        model_id = anuncio['id_modelo']
+        if model_id:
+            cur.execute('SELECT * FROM modelo_motocicleta WHERE id_modelo=%s FOR UPDATE', (model_id,))
+            model = cur.fetchone()
+            if not model or model['status'] != 'ATIVO' or model['marca'].casefold() != marca.casefold() or model['modelo'].casefold() != modelo.casefold():
+                raise ApiError('Marca ou modelo não corresponde ao vínculo do anúncio.', 409)
+        else:
+            cur.execute('SELECT * FROM modelo_motocicleta WHERE marca=%s AND modelo=%s AND ano_modelo=%s FOR UPDATE', (marca, modelo, anuncio['ano_fabricacao']))
+            model = cur.fetchone()
+            if model:
+                if model['status'] != 'ATIVO':
+                    raise ApiError('Modelo inativo.', 409)
+                model_id = model['id_modelo']
+            else:
+                cur.execute('INSERT INTO modelo_motocicleta (marca,modelo,categoria,cilindrada,ano_modelo,valor_diaria) VALUES (%s,%s,%s,%s,%s,%s)', (marca, modelo, anuncio['categoria'], anuncio['cilindrada'], anuncio['ano_fabricacao'], anuncio['preco_dia']))
+                model_id = cur.lastrowid
+            cur.execute('UPDATE anuncio_moto SET id_modelo=%s WHERE id_anuncio=%s', (model_id, anuncio_id))
+        cur.execute('INSERT INTO motocicleta (id_modelo,placa,chassi,renavam,marca,modelo,ano_fabricacao,cor,valor_diaria_padrao,valor_franquia_padrao) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)', (model_id, placa, chassi, renavam, marca, modelo, ano, cor, anuncio['preco_dia'], franquia))
+        bike_id = cur.lastrowid
+        audit(cur, 'CRIAR_MOTOCICLETA', 'motocicleta', bike_id)
+    return jsonify(id_motocicleta=bike_id, id_modelo=model_id, message='Unidade cadastrada'), 201
 
 
 def _serializar_cadastro(registro):

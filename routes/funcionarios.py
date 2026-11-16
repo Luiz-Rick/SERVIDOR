@@ -1,4 +1,4 @@
-from flask import Blueprint, jsonify
+from flask import Blueprint, g, jsonify
 from werkzeug.security import generate_password_hash
 
 from api import ApiError, audit, body, documento, email, password, text
@@ -49,6 +49,11 @@ def criar_funcionario():
     ):
         raise ApiError("Nível inválido.")
     with transaction() as cur:
+        if perfil == 'ADMINISTRADOR':
+            cur.execute('SELECT nivel_acesso_admin FROM funcionario WHERE id_funcionario=%s FOR UPDATE', (g.identidade_jwt['id'],))
+            gestor = cur.fetchone()
+            if not gestor or gestor['nivel_acesso_admin'] != 'TOTAL':
+                raise ApiError('Somente administrador com acesso total pode criar administradores.', 403)
         cur.execute("SELECT 1 FROM cliente WHERE email=%s", (address,))
         if cur.fetchone():
             raise ApiError("E-mail já cadastrado.", 409)

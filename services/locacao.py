@@ -240,7 +240,7 @@ def listing(reservas=False):
         )
     filtro = " WHERE " + " AND ".join(where) if where else ""
     return fetch_all(
-        f"SELECT {COLUNAS} FROM locacao"
+        f"SELECT {COLUNAS}, EXISTS(SELECT 1 FROM contrato_documento d WHERE d.id_locacao=locacao.id_locacao) AS documento_emitido FROM locacao"
         + filtro
         + " ORDER BY id_locacao DESC LIMIT 500",
         tuple(params),
