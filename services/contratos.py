@@ -640,8 +640,9 @@ def review(signature_id, data):
                 "<p>Documento apresentado para leitura. Ainda não assinado.</p>", ""
             )
             final_pdf = make_pdf(
-                accepted_html.replace("</body>", receipt_html + "</body>"),
+                accepted_html,
                 signature_image=handwritten,
+                receipt_html=receipt_html,
             )
             manifest = signed_manifest(
                 {
