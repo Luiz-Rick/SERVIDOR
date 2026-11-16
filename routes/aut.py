@@ -20,6 +20,7 @@ from database import (
 )
 from rate_limit import rate_limit
 from routes.jwt_auth import (
+    ACCESS_TOKEN_SECONDS,
     JWTConfiguracaoError,
     _chave_jwt,
     criar_token_acesso,
@@ -405,11 +406,26 @@ def login():
             message="Login realizado com sucesso",
             access_token=token,
             token_type="Bearer",
-            expires_in=3600,
+            expires_in=ACCESS_TOKEN_SECONDS,
             tipo_usuario=tipo,
             usuario=usuario,
         )
     raise ApiError("E-mail ou senha inválidos.", 401)
+
+
+@aut_bp.get("/sessao")
+@jwt_obrigatorio
+def sessao_atual():
+    identidade = g.identidade_jwt
+    tabela = 'cliente' if identidade['tipo_usuario'] == 'cliente' else 'funcionario'
+    id_coluna = 'id_cliente' if tabela == 'cliente' else 'id_funcionario'
+    nome_coluna = 'nome_cliente' if tabela == 'cliente' else 'nome_funcionario'
+    row = fetch_one(f'SELECT {id_coluna} AS id,{nome_coluna} AS nome,email FROM {tabela} WHERE {id_coluna}=%s', (identidade['id'],))
+    if not row:
+        raise ApiError('Sessão indisponível.', 401)
+    if identidade['tipo_usuario'] == 'funcionario':
+        row['perfil'] = identidade['perfil']
+    return jsonify(usuario=row, tipo_usuario=identidade['tipo_usuario'])
 
 
 @aut_bp.get("/me")

@@ -14,6 +14,9 @@ class JWTConfiguracaoError(RuntimeError):
     pass
 
 
+ACCESS_TOKEN_SECONDS = 8 * 60 * 60
+
+
 def _chave_jwt():
     chave = current_app.config.get("JWT_SECRET_KEY") or os.getenv("JWT_SECRET_KEY")
     if not isinstance(chave, str) or len(chave.encode()) < 32:
@@ -32,7 +35,7 @@ def _token(usuario_id, tipo, finalidade, versao=0):
             "versao": versao,
             "iat": agora,
             "exp": agora
-            + timedelta(minutes=15 if finalidade == "cadastro_fotos" else 60),
+            + timedelta(seconds=900 if finalidade == "cadastro_fotos" else ACCESS_TOKEN_SECONDS),
         },
         _chave_jwt(),
         algorithm="HS256",
