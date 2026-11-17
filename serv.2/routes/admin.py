@@ -1,0 +1,256 @@
+import os
+from datetime import timedelta
+from functools import wraps
+from pathlib import Path
+
+from flask import Blueprint, current_app, g, jsonify, redirect, request, send_file
+
+from api import ApiError, audit, body, integer, money, text
+from database import (
+    fetch_all,
+    fetch_one,
+    transaction,
+)
+from routes.aut import _agendar_email_aprovacao
+from routes.jwt_auth import jwt_permitido
+
+admin_bp = Blueprint("admin", __name__, url_prefix="/admin")
+
+_DOCUMENTOS = {
+    "frente_cnh": "foto_frente_cnh",
+    "verso_cnh": "foto_verso_cnh",
+    "rosto": "foto_rosto",
+}
+
+
+def administrador_obrigatorio(funcao):
+    @wraps(funcao)
+    @jwt_permitido("funcionario")
+    def decorada(*args, **kwargs):
+        if g.identidade_jwt.get("perfil") != "ADMINISTRADOR":
+            return jsonify({"error": "Acesso restrito a administradores"}), 403
+        return funcao(*args, **kwargs)
+
+    return decorada
+
+
+@admin_bp.get('/frota')
+@administrador_obrigatorio
+def frota_listar():
+    return jsonify(motos=fetch_all("SELECT m.id_motocicleta,m.id_modelo,m.placa,m.marca,m.modelo,m.status_motocicleta FROM motocicleta m ORDER BY m.id_motocicleta DESC"))
+
+
+@admin_bp.post('/frota')
+@administrador_obrigatorio
+def frota_criar():
+    data = body()
+    anuncio_id = text(data.get('id_anuncio'), 'id_anuncio', 80)
+    marca = text(data.get('marca'), 'marca', 50)
+    modelo = text(data.get('modelo'), 'modelo', 100)
+    placa = text(data.get('placa'), 'placa', 10).upper()
+    ano = integer(data.get('ano_fabricacao'), 'ano_fabricacao', 1900, 2200)
+    renavam = text(data.get('renavam'), 'renavam', 15)
+    chassi = text(data.get('chassi'), 'chassi', 20, True)
+    cor = text(data.get('cor'), 'cor', 30, True)
+    franquia = money(data.get('valor_franquia_padrao', 0), 'valor_franquia_padrao')
+    with transaction() as cur:
+        cur.execute('SELECT * FROM anuncio_moto WHERE id_anuncio=%s FOR UPDATE', (anuncio_id,))
+        anuncio = cur.fetchone()
+        if not anuncio or not anuncio['ativo'] or not anuncio['disponivel_para_aluguel']:
+            raise ApiError('Salve e ative o anúncio para aluguel antes de adicionar unidades.', 409)
+        model_id = anuncio['id_modelo']
+        if model_id:
+            cur.execute('SELECT * FROM modelo_motocicleta WHERE id_modelo=%s FOR UPDATE', (model_id,))
+            model = cur.fetchone()
+            if not model or model['status'] != 'ATIVO' or model['marca'].casefold() != marca.casefold() or model['modelo'].casefold() != modelo.casefold():
+                raise ApiError('Marca ou modelo não corresponde ao vínculo do anúncio.', 409)
+        else:
+            cur.execute('SELECT * FROM modelo_motocicleta WHERE marca=%s AND modelo=%s AND ano_modelo=%s FOR UPDATE', (marca, modelo, anuncio['ano_fabricacao']))
+            model = cur.fetchone()
+            if model:
+                if model['status'] != 'ATIVO':
+                    raise ApiError('Modelo inativo.', 409)
+                model_id = model['id_modelo']
+            else:
+                cur.execute('INSERT INTO modelo_motocicleta (marca,modelo,categoria,cilindrada,ano_modelo,valor_diaria) VALUES (%s,%s,%s,%s,%s,%s)', (marca, modelo, anuncio['categoria'], anuncio['cilindrada'], anuncio['ano_fabricacao'], anuncio['preco_dia']))
+                model_id = cur.lastrowid
+            cur.execute('UPDATE anuncio_moto SET id_modelo=%s WHERE id_anuncio=%s', (model_id, anuncio_id))
+        cur.execute('INSERT INTO motocicleta (id_modelo,placa,chassi,renavam,marca,modelo,ano_fabricacao,cor,valor_diaria_padrao,valor_franquia_padrao) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)', (model_id, placa, chassi, renavam, marca, modelo, ano, cor, anuncio['preco_dia'], franquia))
+        bike_id = cur.lastrowid
+        audit(cur, 'CRIAR_MOTOCICLETA', 'motocicleta', bike_id)
+    return jsonify(id_motocicleta=bike_id, id_modelo=model_id, message='Unidade cadastrada'), 201
+
+
+def _serializar_cadastro(registro):
+    return {
+        "id": registro["id_cliente"],
+        "nome": registro["nome_cliente"],
+        "email": registro["email"],
+        "cpf": registro["cpf"],
+        "rg": registro["rg"],
+        "data_nascimento": registro["data_nascimento"],
+        "telefone": registro["telefone"],
+        "cnh_numero": registro["cnh_numero"],
+        "cnh_validade": registro["cnh_validade"],
+        "nome_contato_emergencia": registro["nome_contato_emergencia"],
+        "telefone_contato_emergencia": registro["telefone_contato_emergencia"],
+        "cep": registro["cep"],
+        "logradouro": registro["logradouro"],
+        "numero_endereco": registro["numero_endereco"],
+        "complemento": registro["complemento"],
+        "cidade": registro["cidade"],
+        "uf": registro["uf"],
+        "status": registro["status_cliente"],
+        "data_cadastro": registro["data_cadastro"],
+        "documentos": {
+            nome: f"/admin/cadastros/{registro['id_cliente']}/documentos/{nome}"
+            for nome in _DOCUMENTOS
+        },
+    }
+
+
+@admin_bp.route("/cadastros", methods=["GET"])
+@administrador_obrigatorio
+def listar_cadastros():
+    status = request.args.get("status", "PENDENTE").upper()
+    if status not in {"PENDENTE", "APROVADO", "REJEITADO", "TODOS"}:
+        return jsonify({"error": "Status de cadastro inválido"}), 400
+
+    filtro = "" if status == "TODOS" else "WHERE c.status_cliente = %s"
+    parametros = () if not filtro else (status,)
+    try:
+        registros = fetch_all(
+            f"""
+            SELECT c.id_cliente, c.nome_cliente, c.email, c.cpf, c.rg,
+                c.data_nascimento, c.telefone, c.cnh_numero, c.cnh_validade,
+                c.nome_contato_emergencia, c.telefone_contato_emergencia,
+                c.cep, c.logradouro, c.numero_endereco, c.complemento,
+                c.cidade, c.uf, c.status_cliente, c.data_cadastro
+            FROM cliente c
+            {filtro}
+            ORDER BY c.data_cadastro DESC
+            """,
+            parametros,
+        )
+        return jsonify(
+            {"cadastros": [_serializar_cadastro(registro) for registro in registros]}
+        )
+    except Exception:
+        current_app.logger.exception("Falha ao listar cadastros pendentes")
+        return jsonify({"error": "Não foi possível carregar os cadastros"}), 500
+
+
+@admin_bp.route("/cadastros/<int:id_cliente>/status", methods=["PUT"])
+@administrador_obrigatorio
+def decidir_cadastro(id_cliente):
+
+    status = text(body().get("status"), "status", 20)
+    novo_status = {"aprovado": "APROVADO", "rejeitado": "REJEITADO"}.get(status)
+    if not novo_status:
+        raise ApiError("Informe status aprovado ou rejeitado.")
+    with transaction() as cur:
+        cur.execute(
+            "SELECT nome_cliente,email,status_cliente,documentos_enviados FROM cliente WHERE id_cliente=%s FOR UPDATE",
+            (id_cliente,),
+        )
+        cadastro = cur.fetchone()
+        if not cadastro or cadastro["status_cliente"] != "PENDENTE":
+            raise ApiError("Cadastro não encontrado ou já analisado.", 409)
+        if novo_status == "APROVADO" and not cadastro["documentos_enviados"]:
+            raise ApiError(
+                "Envio completo dos documentos é necessário para aprovação.", 409
+            )
+        cur.execute(
+            "UPDATE cliente SET status_cliente=%s,data_analise=CURRENT_TIMESTAMP,id_funcionario_analise=%s WHERE id_cliente=%s",
+            (novo_status, g.identidade_jwt["id"], id_cliente),
+        )
+        audit(cur, novo_status, "cliente", id_cliente)
+    if novo_status == "APROVADO":
+        _agendar_email_aprovacao(cadastro["nome_cliente"], cadastro["email"])
+    return jsonify(id=id_cliente, status=novo_status)
+
+
+@admin_bp.route("/cadastros/<int:id_cliente>/documentos/<tipo>", methods=["GET"])
+@administrador_obrigatorio
+def obter_documento(id_cliente, tipo):
+    coluna = _DOCUMENTOS.get(tipo)
+    if coluna is None:
+        return jsonify({"error": "Documento inválido"}), 404
+
+    upload_folder = os.getenv("UPLOAD_FOLDER") or current_app.config.get(
+        "UPLOAD_FOLDER"
+    )
+    base = tipo
+    if not upload_folder:
+        try:
+            from firebase_admin import storage
+
+            bucket = storage.bucket()
+            blobs = bucket.list_blobs(prefix=f"clientes/{id_cliente}/{base}.")
+            blob = next(blobs, None)
+            if blob is None:
+                return jsonify({"error": "Documento não encontrado"}), 404
+            return redirect(
+                blob.generate_signed_url(
+                    version="v4",
+                    expiration=timedelta(minutes=5),
+                    method="GET",
+                )
+            )
+        except Exception:
+            current_app.logger.exception(
+                "Falha ao gerar URL protegida do documento do cliente %s",
+                id_cliente,
+            )
+            return jsonify({"error": "Não foi possível carregar o documento"}), 500
+
+    arquivos = [
+        Path(upload_folder) / f"clientes/{id_cliente}/{base}{extensao}"
+        for extensao in (".jpg", ".jpeg", ".png", ".webp")
+    ]
+    caminho = next((arquivo for arquivo in arquivos if arquivo.is_file()), None)
+    if caminho is None:
+        return jsonify({"error": "Documento não encontrado"}), 404
+    return send_file(caminho)
+
+
+@admin_bp.route("/dashboard", methods=["GET"])
+@administrador_obrigatorio
+def dashboard():
+    try:
+        metricas = fetch_one(
+            """
+            SELECT
+                COUNT(CASE WHEN status_locacao = 'FINALIZADA'
+                    AND data_hora_devolucao_real >= DATE_FORMAT(CURRENT_DATE, '%%Y-%%m-01')
+                    THEN 1 END) AS vendas_mes,
+                COALESCE(SUM(CASE WHEN status_locacao = 'FINALIZADA'
+                    AND data_hora_devolucao_real >= DATE_FORMAT(CURRENT_DATE, '%%Y-%%m-01')
+                    THEN valor_total_final ELSE 0 END), 0) AS receita_mes
+            FROM locacao
+            """
+        )
+        motos = fetch_one(
+            "SELECT COUNT(*) AS total FROM motocicleta "
+            "WHERE status_motocicleta <> 'INATIVA'"
+        )
+        vendedores = fetch_all(
+            """
+            SELECT id_funcionario AS id, nome_funcionario AS nome, email,
+                telefone, cargo, status_funcionario AS status
+            FROM funcionario
+            WHERE perfil = 'FUNCIONARIO' AND status_funcionario = 'ATIVO'
+            ORDER BY nome_funcionario
+            """
+        )
+        return jsonify(
+            {
+                "vendas_mes": metricas["vendas_mes"] or 0,
+                "receita_mes": float(metricas["receita_mes"] or 0),
+                "motos_cadastradas": motos["total"] or 0,
+                "vendedores": vendedores,
+            }
+        )
+    except Exception:
+        current_app.logger.exception("Falha ao carregar dashboard administrativo")
+        return jsonify({"error": "Não foi possível carregar o dashboard"}), 500

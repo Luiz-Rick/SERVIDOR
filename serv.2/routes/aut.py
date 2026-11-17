@@ -1,0 +1,653 @@
+import hashlib
+import hmac
+import os
+import re
+import secrets
+import smtplib
+import threading
+from datetime import date, datetime, timezone
+from email.message import EmailMessage
+
+from flask import Blueprint, current_app, g, jsonify, request
+from werkzeug.security import check_password_hash, generate_password_hash
+
+from api import ApiError, body, day, documento, password, text
+from api import email as validate_email
+from database import (
+    execute_query,
+    fetch_one,
+    transaction,
+)
+from rate_limit import rate_limit
+from routes.jwt_auth import (
+    ACCESS_TOKEN_SECONDS,
+    JWTConfiguracaoError,
+    _chave_jwt,
+    criar_token_acesso,
+    criar_token_upload_cadastro,
+    jwt_obrigatorio,
+)
+
+aut_bp = Blueprint("aut", __name__, url_prefix="/auth")
+_MENSAGEM_RECUPERACAO = "Se o e-mail estiver cadastrado, você receberá as instruções para recuperar sua senha."
+
+
+def _verificar_senha(senha, senha_armazenada):
+    try:
+        if check_password_hash(senha_armazenada, senha):
+            return True, False
+    except (TypeError, ValueError):
+        pass
+
+    senha_legada_valida = (
+        os.getenv("ALLOW_LEGACY_PASSWORDS", "false").lower() == "true"
+        and isinstance(senha_armazenada, str)
+        and not senha_armazenada.startswith(("scrypt:", "pbkdf2:"))
+        and hmac.compare_digest(senha_armazenada.encode("utf-8"), senha.encode("utf-8"))
+    )
+    return senha_legada_valida, senha_legada_valida
+
+
+def _configuracao_recuperacao():
+    mail_username = (
+        os.getenv("MAIL_USERNAME")
+        or os.getenv("USUARIO_DE_EMAIL")
+        or os.getenv("USUARIO_DE-E-MAIL")
+        or os.getenv("MAIL_DEFAULT_SENDER")
+        or ""
+    ).strip()
+    mail_password = (
+        os.getenv("MAIL_PASSWORD")
+        or os.getenv("SENHA_DE_EMAIL")
+        or os.getenv("SENHA_DE-E-MAIL")
+        or ""
+    ).strip()
+    mail_server = (
+        os.getenv("MAIL_SERVER")
+        or os.getenv("SERVIDOR_DE_EMAIL")
+        or os.getenv("SERVIDOR_DE-E-MAIL")
+        or ""
+    ).strip()
+    mail_sender = (
+        os.getenv("MAIL_DEFAULT_SENDER")
+        or os.getenv("REMETENTE_DE_EMAIL")
+        or os.getenv("REMETENTE_DE-E-MAIL")
+        or ""
+    ).strip() or mail_username
+    try:
+        mail_port = int(os.getenv("MAIL_PORT", "587"))
+    except ValueError:
+        current_app.logger.error("MAIL_PORT deve ser um número inteiro")
+        return None
+
+    mail_use_tls = os.getenv("MAIL_USE_TLS", "true").lower() in ("1", "true", "yes")
+    mail_use_ssl = os.getenv("MAIL_USE_SSL", "false").lower() in ("1", "true", "yes")
+    ausentes = [
+        nome
+        for nome, valor in (
+            ("MAIL_SERVER", mail_server),
+            ("MAIL_USERNAME", mail_username),
+            ("MAIL_PASSWORD", mail_password),
+            ("MAIL_DEFAULT_SENDER", mail_sender),
+        )
+        if not valor
+    ]
+    if ausentes:
+        current_app.logger.error(
+            "Configuração SMTP incompleta; variáveis ausentes: %s",
+            ", ".join(ausentes),
+        )
+        return None
+    if mail_use_tls == mail_use_ssl:
+        current_app.logger.error(
+            "Configuração SMTP inválida: habilite TLS ou SSL, mas não ambos"
+        )
+        return None
+
+    return {
+        "mail_server": mail_server,
+        "mail_port": mail_port,
+        "mail_username": mail_username,
+        "mail_password": mail_password,
+        "mail_sender": mail_sender,
+        "mail_use_tls": mail_use_tls,
+        "mail_use_ssl": mail_use_ssl,
+    }
+
+
+def _hash_token_recuperacao(token):
+    chave = (
+        current_app.config.get("JWT_SECRET_KEY")
+        or current_app.config.get("SECRET_KEY")
+        or os.getenv("JWT_SECRET_KEY")
+        or os.getenv("FLASK_SECRET_KEY")
+    )
+    if not isinstance(chave, str) or not chave:
+        raise RuntimeError("Chave de aplicação não configurada")
+    return hmac.new(
+        chave.encode("utf-8"), token.encode("utf-8"), hashlib.sha256
+    ).hexdigest()
+
+
+def _enviar_email_recuperacao(email, token, configuracao):
+    mensagem = EmailMessage()
+    mensagem["Subject"] = "Recuperação de senha"
+    mensagem["From"] = configuracao["mail_sender"]
+    mensagem["To"] = email
+    mensagem.set_content(
+        "Use o código de 6 dígitos abaixo no aplicativo Loca Já para redefinir "
+        "sua senha. Ele expira em 15 minutos e só pode ser utilizado uma vez.\n\n"
+        f"{token}\n\n"
+        "Se você não solicitou esta alteração, ignore esta mensagem."
+    )
+
+    tipo_smtp = smtplib.SMTP_SSL if configuracao["mail_use_ssl"] else smtplib.SMTP
+    with tipo_smtp(
+        configuracao["mail_server"], configuracao["mail_port"], timeout=10
+    ) as servidor:
+        if configuracao["mail_use_tls"]:
+            servidor.starttls()
+        servidor.login(configuracao["mail_username"], configuracao["mail_password"])
+        servidor.send_message(mensagem)
+
+
+def _enviar_email_cadastro(email, configuracao):
+    mensagem = EmailMessage()
+    mensagem["Subject"] = "Cadastro recebido - Loca Já"
+    mensagem["From"] = configuracao["mail_sender"]
+    mensagem["To"] = email
+    mensagem.set_content(
+        "Daqui a alguns instantes você receberá uma confirmação de criação "
+        "de conta após a validação da nossa equipe."
+    )
+
+    tipo_smtp = smtplib.SMTP_SSL if configuracao["mail_use_ssl"] else smtplib.SMTP
+    with tipo_smtp(
+        configuracao["mail_server"], configuracao["mail_port"], timeout=10
+    ) as servidor:
+        if configuracao["mail_use_tls"]:
+            servidor.starttls()
+        servidor.login(configuracao["mail_username"], configuracao["mail_password"])
+        servidor.send_message(mensagem)
+
+
+def _agendar_email_cadastro(email):
+    configuracao = _configuracao_recuperacao()
+    if configuracao is None:
+        current_app.logger.warning(
+            "Cadastro recebido sem SMTP configurado; e-mail não enviado"
+        )
+        return
+
+    app = current_app._get_current_object()
+
+    def enviar():
+        with app.app_context():
+            try:
+                _enviar_email_cadastro(email, configuracao)
+            except Exception:
+                app.logger.exception(
+                    "Falha ao enviar confirmação de cadastro para %s", email
+                )
+
+    threading.Thread(target=enviar, daemon=True).start()
+
+
+def _enviar_email_aprovacao(nome, email, configuracao):
+    mensagem = EmailMessage()
+    mensagem["Subject"] = "Cadastro aprovado - Loca Já"
+    mensagem["From"] = configuracao["mail_sender"]
+    mensagem["To"] = email
+    mensagem.set_content(
+        f"Olá, {nome}!\n\n"
+        "Seu cadastro no Loca Já foi aprovado pela nossa equipe.\n"
+        "Agora você já pode acessar sua conta usando o e-mail e a senha "
+        "informados no cadastro.\n\n"
+        "Obrigado por escolher o Loca Já."
+    )
+
+    tipo_smtp = smtplib.SMTP_SSL if configuracao["mail_use_ssl"] else smtplib.SMTP
+    with tipo_smtp(
+        configuracao["mail_server"], configuracao["mail_port"], timeout=10
+    ) as servidor:
+        if configuracao["mail_use_tls"]:
+            servidor.starttls()
+        servidor.login(configuracao["mail_username"], configuracao["mail_password"])
+        servidor.send_message(mensagem)
+
+
+def _agendar_email_aprovacao(nome, email):
+    configuracao = _configuracao_recuperacao()
+    if configuracao is None:
+        current_app.logger.warning(
+            "Cadastro aprovado sem SMTP configurado; e-mail não enviado"
+        )
+        return
+
+    app = current_app._get_current_object()
+
+    def enviar():
+        with app.app_context():
+            try:
+                _enviar_email_aprovacao(nome, email, configuracao)
+            except Exception:
+                app.logger.exception(
+                    "Falha ao enviar aprovação do cadastro para %s", email
+                )
+
+    threading.Thread(target=enviar, daemon=True).start()
+
+
+def _hash_token_recuperacao_conta(email, token):
+    return _hash_token_recuperacao(email + ":" + token)
+
+
+def _dados_cadastro(data):
+    address = data.get("endereco")
+    h = data.get("registro_habilitacao")
+    if not isinstance(address, dict) or not isinstance(h, dict):
+        raise ApiError("Endereço e registro_habilitacao devem ser objetos JSON.")
+    nome = text(data.get("nome"), "nome")
+    cpf = documento(data.get("cpf"), "CPF")
+    rg = text(data.get("rg"), "rg", 20)
+    nascimento = day(data.get("data_nascimento"), "data_nascimento")
+    hoje = date.today()
+    idade = (
+        hoje.year
+        - nascimento.year
+        - ((hoje.month, hoje.day) < (nascimento.month, nascimento.day))
+    )
+    if idade < 18 or idade > 120:
+        raise ApiError("Idade inválida; mínimo 18 anos.")
+    validade = day(h.get("data_validade"), "data_validade")
+    if validade < hoje:
+        raise ApiError("CNH vencida.")
+    cnh = documento(h.get("numero_registro"), "CNH")
+    categoria = text(h.get("categoria"), "categoria", 4).upper()
+    if categoria not in ("A", "AB", "AC", "AD", "AE"):
+        raise ApiError("Categoria de CNH incompatível.")
+    uf = text(address.get("uf"), "uf", 2).upper()
+    if len(uf) != 2 or not uf.isalpha():
+        raise ApiError("UF inválida.")
+    senha = password(data.get("senha"), minimum=1)
+    if len(senha) < 8:
+        raise ApiError("Senha deve possuir ao menos 8 caracteres.")
+    return (
+        nome,
+        cpf,
+        rg,
+        nascimento,
+        text(data.get("telefone"), "telefone", 20),
+        validate_email(data.get("email")),
+        senha,
+        text(data.get("nome_contato_emergencia"), "nome_contato_emergencia", 100, True),
+        text(
+            data.get("telefone_contato_emergencia"),
+            "telefone_contato_emergencia",
+            20,
+            True,
+        ),
+        text(address.get("cep"), "cep", 9),
+        text(address.get("logradouro"), "logradouro"),
+        text(address.get("numero"), "numero", 10),
+        text(address.get("complemento"), "complemento", 100, True),
+        text(address.get("cidade"), "cidade", 100),
+        uf,
+        cnh,
+        validade,
+        categoria,
+    )
+
+
+@aut_bp.post("/cadastro")
+@rate_limit(5, 60)
+def cadastrar_cliente():
+    data = body()
+    try:
+        _chave_jwt()
+    except JWTConfiguracaoError:
+        raise ApiError("Autenticação indisponível.", 503) from None
+    values = _dados_cadastro(data)
+    with transaction() as cur:
+        cur.execute(
+            "SELECT id_cliente,status_cliente,senha_hash,versao_token FROM cliente WHERE email=%s FOR UPDATE",
+            (values[5],),
+        )
+        existing = cur.fetchone()
+        if existing:
+            if (
+                existing["status_cliente"] == "PENDENTE"
+                and _verificar_senha(values[6], existing["senha_hash"])[0]
+            ):
+                token = criar_token_upload_cadastro(
+                    existing["id_cliente"], existing["versao_token"]
+                )
+                return jsonify(
+                    id_cliente=existing["id_cliente"],
+                    upload_token=token,
+                    message="Retome o envio dos documentos.",
+                ), 200
+            raise ApiError("E-mail, CPF ou CNH já cadastrados.", 409)
+        cur.execute("SELECT 1 FROM funcionario WHERE email=%s", (values[5],))
+        if cur.fetchone():
+            raise ApiError("E-mail já cadastrado.", 409)
+        persisted = (*values[:6], generate_password_hash(values[6]), *values[7:])
+        cur.execute(
+            """INSERT INTO cliente (nome_cliente,cpf,rg,data_nascimento,telefone,email,senha_hash,
+          nome_contato_emergencia,telefone_contato_emergencia,cep,logradouro,numero_endereco,
+          complemento,cidade,uf,cnh_numero,cnh_validade,cnh_categoria,status_cliente)
+          VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,'PENDENTE')""",
+            persisted,
+        )
+        cliente_id = cur.lastrowid
+        # Falha de emissão ainda acontece dentro da transação.
+        token = criar_token_upload_cadastro(cliente_id)
+    return jsonify(
+        id_cliente=cliente_id, upload_token=token, message="Cliente cadastrado"
+    ), 201
+
+
+@aut_bp.post("/cadastro/retomar")
+@rate_limit(5, 300)
+def retomar_cadastro():
+    data = body()
+    address = validate_email(data.get("email"))
+    senha = password(data.get("senha"), minimum=1)
+    row = fetch_one(
+        "SELECT id_cliente,senha_hash,versao_token FROM cliente WHERE email=%s AND status_cliente='PENDENTE'",
+        (address,),
+    )
+    if not row or not _verificar_senha(senha, row["senha_hash"])[0]:
+        raise ApiError("Credenciais inválidas ou cadastro não pendente.", 401)
+    return jsonify(
+        id_cliente=row["id_cliente"],
+        upload_token=criar_token_upload_cadastro(
+            row["id_cliente"], row["versao_token"]
+        ),
+    )
+
+
+@aut_bp.post("/login")
+@rate_limit(10, 60)
+def login():
+    data = body()
+    address = validate_email(data.get("email"))
+    senha = password(data.get("senha"), minimum=1)
+    for tipo, tabela, idcol, nome, statuscol in (
+        ("cliente", "cliente", "id_cliente", "nome_cliente", "status_cliente"),
+        (
+            "funcionario",
+            "funcionario",
+            "id_funcionario",
+            "nome_funcionario",
+            "status_funcionario",
+        ),
+    ):
+        extra = ",perfil" if tipo == "funcionario" else ""
+        row = fetch_one(
+            f"SELECT {idcol} AS id,{nome} AS nome,email,senha_hash,{statuscol} AS status,versao_token{extra} FROM {tabela} WHERE email=%s",
+            (address,),
+        )
+        if not row or row["status"] not in ("ATIVO", "APROVADO"):
+            continue
+        valid, legacy = _verificar_senha(senha, row["senha_hash"])
+        if not valid:
+            continue
+        if legacy:
+            execute_query(
+                f"UPDATE {tabela} SET senha_hash=%s WHERE {idcol}=%s",
+                (generate_password_hash(senha), row["id"]),
+            )
+        token = criar_token_acesso(row["id"], tipo, row["versao_token"])
+        usuario = {k: row[k] for k in ("id", "nome", "email")}
+        if tipo == "funcionario":
+            usuario["perfil"] = row["perfil"]
+        return jsonify(
+            message="Login realizado com sucesso",
+            access_token=token,
+            token_type="Bearer",
+            expires_in=ACCESS_TOKEN_SECONDS,
+            tipo_usuario=tipo,
+            usuario=usuario,
+        )
+    raise ApiError("E-mail ou senha inválidos.", 401)
+
+
+@aut_bp.get("/sessao")
+@jwt_obrigatorio
+def sessao_atual():
+    identidade = g.identidade_jwt
+    tabela = 'cliente' if identidade['tipo_usuario'] == 'cliente' else 'funcionario'
+    id_coluna = 'id_cliente' if tabela == 'cliente' else 'id_funcionario'
+    nome_coluna = 'nome_cliente' if tabela == 'cliente' else 'nome_funcionario'
+    row = fetch_one(f'SELECT {id_coluna} AS id,{nome_coluna} AS nome,email FROM {tabela} WHERE {id_coluna}=%s', (identidade['id'],))
+    if not row:
+        raise ApiError('Sessão indisponível.', 401)
+    if identidade['tipo_usuario'] == 'funcionario':
+        row['perfil'] = identidade['perfil']
+    return jsonify(usuario=row, tipo_usuario=identidade['tipo_usuario'])
+
+
+@aut_bp.get("/me")
+@jwt_obrigatorio
+def perfil_autenticado():
+    if g.identidade_jwt["tipo_usuario"] != "cliente":
+        raise ApiError("Perfil de condutor disponível apenas para clientes.", 403)
+    row = fetch_one(
+        """SELECT id_cliente AS id,nome_cliente AS nome,cpf,cnh_numero AS cnh,
+       telefone,email,cidade,cep,logradouro,numero_endereco AS numero,complemento,uf
+       FROM cliente WHERE id_cliente=%s AND status_cliente IN ('ATIVO','APROVADO')""",
+        (g.identidade_jwt["id"],),
+    )
+    if not row:
+        raise ApiError("Cliente não encontrado.", 404)
+    result = {
+        k: row[k] for k in ("id", "nome", "cpf", "cnh", "telefone", "email", "cidade")
+    }
+    result["endereco"] = {
+        k: row[k] or ""
+        for k in ("cep", "logradouro", "numero", "complemento", "cidade", "uf")
+    }
+    return jsonify(result)
+
+
+@aut_bp.get("/sessoes")
+@jwt_obrigatorio
+def sessoes_ativas():
+    i = g.identidade_jwt
+    return jsonify(
+        sessoes=[
+            {
+                "id": i["jti"],
+                "atual": True,
+                "dispositivo": request.user_agent.string or "Dispositivo atual",
+                "criada_em": datetime.fromtimestamp(i["iat"], timezone.utc).isoformat(),
+                "expira_em": datetime.fromtimestamp(i["exp"], timezone.utc).isoformat(),
+            }
+        ]
+    )
+
+
+@aut_bp.post("/logout")
+@jwt_obrigatorio
+def logout():
+    i = g.identidade_jwt
+    execute_query(
+        "INSERT IGNORE INTO sessao_revogada (jti,expira_em) VALUES (%s,%s)",
+        (i["jti"], datetime.fromtimestamp(i["exp"], timezone.utc).replace(tzinfo=None)),
+    )
+    return jsonify(message="Sessão encerrada.")
+
+
+@aut_bp.post("/senha")
+@jwt_obrigatorio
+def alterar_senha():
+    data = body()
+    atual = password(data.get("senha_atual"), "senha_atual", 1)
+    nova = password(data.get("nova_senha"), "nova_senha")
+    if len(nova) < 8:
+        raise ApiError("Senha deve possuir ao menos 8 caracteres.")
+    i = g.identidade_jwt
+    table = "cliente" if i["tipo_usuario"] == "cliente" else "funcionario"
+    idcol = "id_cliente" if table == "cliente" else "id_funcionario"
+    with transaction() as cur:
+        cur.execute(
+            f"SELECT senha_hash,versao_token FROM {table} WHERE {idcol}=%s FOR UPDATE",
+            (i["id"],),
+        )
+        row = cur.fetchone()
+        if (
+            not row
+            or row["versao_token"] != i["versao"]
+            or not _verificar_senha(atual, row["senha_hash"])[0]
+        ):
+            raise ApiError("Senha atual incorreta ou sessão revogada.", 401)
+        cur.execute(
+            f"UPDATE {table} SET senha_hash=%s,versao_token=versao_token+1 WHERE {idcol}=%s",
+            (generate_password_hash(nova), i["id"]),
+        )
+    return jsonify(message="Senha alterada. Faça login novamente.")
+
+
+def _token_recuperacao_valido(token):
+    return isinstance(token, str) and re.fullmatch(r"[0-9]{6}", token) is not None
+
+
+def _buscar_token_recuperacao(address, token):
+    # Contador da conta também limita ataques distribuídos entre IPs/workers.
+    with transaction() as cur:
+        cur.execute(
+            """SELECT t.id_token,t.id_cliente,t.id_funcionario,t.token_hash,t.tentativas
+       FROM token_recuperacao t
+       LEFT JOIN cliente c ON c.id_cliente=t.id_cliente
+       LEFT JOIN funcionario f ON f.id_funcionario=t.id_funcionario
+       WHERE t.utilizado_em IS NULL AND t.expira_em>CURRENT_TIMESTAMP
+       AND ((c.email=%s AND c.status_cliente IN ('APROVADO','ATIVO'))
+         OR (f.email=%s AND f.status_funcionario='ATIVO'))
+       ORDER BY t.id_token DESC LIMIT 1 FOR UPDATE""",
+            (address, address),
+        )
+        row = cur.fetchone()
+        if not row or row["tentativas"] >= 5:
+            return None
+        if not hmac.compare_digest(
+            row["token_hash"], _hash_token_recuperacao_conta(address, token)
+        ):
+            cur.execute(
+                "UPDATE token_recuperacao SET tentativas=tentativas+1 WHERE id_token=%s",
+                (row["id_token"],),
+            )
+            return None
+        return row
+
+
+@aut_bp.post("/recuperacao")
+@rate_limit(3, 300)
+def recuperar_senha():
+    data = body()
+    address = validate_email(data.get("email"))
+    config = _configuracao_recuperacao()
+    if not config:
+        raise ApiError("Serviço de recuperação temporariamente indisponível.", 503)
+    _chave_jwt()
+    token = None
+    with transaction() as cur:
+        cur.execute(
+            "SELECT id_cliente AS id,status_cliente AS status FROM cliente WHERE email=%s FOR UPDATE",
+            (address,),
+        )
+        row = cur.fetchone()
+        column = "id_cliente"
+        if not row:
+            cur.execute(
+                "SELECT id_funcionario AS id,status_funcionario AS status FROM funcionario WHERE email=%s FOR UPDATE",
+                (address,),
+            )
+            row = cur.fetchone()
+            column = "id_funcionario"
+        if row and row["status"] in ("ATIVO", "APROVADO"):
+            cur.execute(
+                f"SELECT COUNT(*) AS total FROM token_recuperacao WHERE {column}=%s AND criado_em >= DATE_SUB(CURRENT_TIMESTAMP,INTERVAL 1 HOUR)",
+                (row["id"],),
+            )
+            if cur.fetchone()["total"] < 3:
+                token = f"{secrets.randbelow(1_000_000):06d}"
+                hashed = _hash_token_recuperacao_conta(address, token)
+                cur.execute(
+                    f"UPDATE token_recuperacao SET utilizado_em=CURRENT_TIMESTAMP WHERE {column}=%s AND utilizado_em IS NULL",
+                    (row["id"],),
+                )
+                cur.execute(
+                    "INSERT INTO token_recuperacao (id_cliente,id_funcionario,token_hash,expira_em) VALUES (%s,%s,%s,DATE_ADD(CURRENT_TIMESTAMP,INTERVAL 15 MINUTE))",
+                    (
+                        row["id"] if column == "id_cliente" else None,
+                        row["id"] if column == "id_funcionario" else None,
+                        hashed,
+                    ),
+                )
+    if token:
+        try:
+            _enviar_email_recuperacao(address, token, config)
+        except Exception:
+            current_app.logger.error("Falha de entrega SMTP na recuperação.")
+            execute_query(
+                "UPDATE token_recuperacao SET utilizado_em=CURRENT_TIMESTAMP WHERE token_hash=%s",
+                (hashed,),
+            )
+    return jsonify(message=_MENSAGEM_RECUPERACAO)
+
+
+def _recovery_input():
+    data = body()
+    address = validate_email(data.get("email"))
+    token = data.get("token")
+    if not _token_recuperacao_valido(token):
+        raise ApiError("Token inválido ou expirado.")
+    return data, address, token
+
+
+@aut_bp.post("/recuperacao/validar")
+@rate_limit(5, 900)
+def validar_token_recuperacao():
+    _, address, token = _recovery_input()
+    if not _buscar_token_recuperacao(address, token):
+        raise ApiError("Token inválido ou expirado.")
+    return jsonify(message="Token validado com sucesso")
+
+
+@aut_bp.put("/atualizaSenha")
+@aut_bp.post("/recuperacao/confirmar")
+@rate_limit(5, 900)
+def atualizar_senha():
+    data, address, token = _recovery_input()
+    nova = password(data.get("nova_senha", data.get("novaSenha")), "nova_senha")
+    if len(nova) < 8:
+        raise ApiError("Senha deve possuir ao menos 8 caracteres.")
+    registro = _buscar_token_recuperacao(address, token)
+    if not registro:
+        raise ApiError("Token inválido ou expirado.")
+    table = "cliente" if registro["id_cliente"] else "funcionario"
+    column = "id_cliente" if table == "cliente" else "id_funcionario"
+    status = "status_cliente" if table == "cliente" else "status_funcionario"
+    with transaction() as cur:
+        # A ordem de lock é igual à emissão; consumo condicional impede replay.
+        cur.execute(
+            f"SELECT {column} FROM {table} WHERE {column}=%s FOR UPDATE",
+            (registro[column],),
+        )
+        cur.execute(
+            "UPDATE token_recuperacao SET utilizado_em=CURRENT_TIMESTAMP WHERE id_token=%s AND utilizado_em IS NULL AND expira_em>CURRENT_TIMESTAMP",
+            (registro["id_token"],),
+        )
+        if cur.rowcount != 1:
+            raise ApiError("Token inválido ou expirado.")
+        cur.execute(
+            f"UPDATE {table} SET senha_hash=%s,versao_token=versao_token+1 WHERE {column}=%s AND {status} IN ('ATIVO','APROVADO')",
+            (generate_password_hash(nova), registro[column]),
+        )
+        if cur.rowcount != 1:
+            raise ApiError("Token inválido ou expirado.")
+    return jsonify(message="Senha atualizada com sucesso")
+
+
+2

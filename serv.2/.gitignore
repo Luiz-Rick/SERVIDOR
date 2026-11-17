@@ -1,0 +1,25 @@
+# Segredos
+.env
+.env.*
+!.env.example
+
+# Ambientes virtuais
+.venv/
+venv/
+env/
+
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+
+# Temporários
+.DS_Store
+*.log
+
+# Arquivos privados
+uploads/
+
+# IDE
+.vscode/
+.idea/
