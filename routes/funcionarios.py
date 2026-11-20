@@ -56,9 +56,12 @@ def criar_funcionario():
     nome = text(data.get("nome"), "nome")
     cpf = documento(data.get("cpf"), "CPF")
     address = email(data.get("email"))
-    senha = password(data.get("senha"), minimum=1)
-    if len(senha) < 8:
-        raise ApiError("Senha deve ter ao menos 8 caracteres.")
+    senha = password(
+        data.get("senha"),
+        minimum=12,
+        strong=True,
+        personal_values=(nome, cpf, address),
+    )
     perfil = data.get("perfil", "FUNCIONARIO")
     if perfil not in ("FUNCIONARIO", "ADMINISTRADOR"):
         raise ApiError("Perfil inválido.")

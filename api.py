@@ -34,9 +34,43 @@ def utcnow():
     return datetime.now(timezone.utc).replace(tzinfo=None, microsecond=0)
 
 
-def password(value, name="senha", minimum=8):
+def password(value, name="senha", minimum=8, strong=False, personal_values=()):
     if not isinstance(value, str) or not minimum <= len(value) <= 256:
         raise ApiError(f"{name} deve possuir entre {minimum} e 256 caracteres.")
+    if strong:
+        lowered = value.casefold()
+        forbidden = {
+            "12345678",
+            "123456789",
+            "123456",
+            "password123",
+            "admin123",
+            "senha1234",
+        }
+        predictable = (
+            value.isdigit()
+            or "123456" in value
+            or "qwerty" in lowered
+            or "abcdef" in lowered
+        )
+        personal = [
+            str(item).casefold()
+            for item in personal_values
+            if isinstance(item, str) and len(item.strip()) >= 3
+        ]
+        if (
+            len(value) < 12
+            or not re.search(r"[A-Z]", value)
+            or not re.search(r"[a-z]", value)
+            or not re.search(r"\d", value)
+            or not re.search(r"[^A-Za-z0-9]", value)
+            or lowered in forbidden
+            or predictable
+            or any(item in lowered for item in personal)
+        ):
+            raise ApiError(
+                f"{name} deve ter ao menos 12 caracteres, maiúscula, minúscula, número e símbolo; não use sequências, senhas comuns ou dados pessoais."
+            )
     return value
 
 

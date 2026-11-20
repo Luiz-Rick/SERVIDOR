@@ -5,13 +5,21 @@ from unittest.mock import MagicMock, patch
 
 import jwt
 
-from api import ApiError, day, instant, integer, money
+from api import ApiError, day, instant, integer, money, password
 from database import execute_query, transaction
 from routes.jwt_auth import criar_token_acesso, criar_token_upload_cadastro
 from tests import app
 
 
 class ValidationTests(unittest.TestCase):
+    def test_senha_forte_exigida_para_funcionarios(self):
+        for value in ("12345678", "SenhaTeste123", "admin123", "123456789012"):
+            with self.subTest(value=value), self.assertRaises(ApiError):
+                password(value, strong=True, personal_values=("admin@example.test",))
+        self.assertEqual(
+            password("LocaJa@2026Segura", strong=True), "LocaJa@2026Segura"
+        )
+
     def test_cpf_e_cnh_validam_verificadores(self):
         from api import documento
 

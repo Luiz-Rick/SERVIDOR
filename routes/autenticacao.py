@@ -484,12 +484,15 @@ def logout():
 def alterar_senha():
     data = body()
     atual = password(data.get("senha_atual"), "senha_atual", 1)
-    nova = password(data.get("nova_senha"), "nova_senha")
-    if len(nova) < 8:
-        raise ApiError("Senha deve possuir ao menos 8 caracteres.")
     i = g.identidade_jwt
     table = "cliente" if i["tipo_usuario"] == "cliente" else "funcionario"
     idcol = "id_cliente" if table == "cliente" else "id_funcionario"
+    nova = password(
+        data.get("nova_senha"),
+        "nova_senha",
+        minimum=12 if table == "funcionario" else 8,
+        strong=table == "funcionario",
+    )
     with transaction() as cur:
         cur.execute(
             f"SELECT senha_hash,versao_token FROM {table} WHERE {idcol}=%s FOR UPDATE",
@@ -620,13 +623,16 @@ def validar_token_recuperacao():
 @rate_limit(5, 900)
 def atualizar_senha():
     data, address, token = _recovery_input()
-    nova = password(data.get("nova_senha", data.get("novaSenha")), "nova_senha")
-    if len(nova) < 8:
-        raise ApiError("Senha deve possuir ao menos 8 caracteres.")
     registro = _buscar_token_recuperacao(address, token)
     if not registro:
         raise ApiError("Token inválido ou expirado.")
     table = "cliente" if registro["id_cliente"] else "funcionario"
+    nova = password(
+        data.get("nova_senha", data.get("novaSenha")),
+        "nova_senha",
+        minimum=12 if table == "funcionario" else 8,
+        strong=table == "funcionario",
+    )
     column = "id_cliente" if table == "cliente" else "id_funcionario"
     status = "status_cliente" if table == "cliente" else "status_funcionario"
     with transaction() as cur:
