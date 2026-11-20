@@ -34,7 +34,7 @@ class FotoTests(unittest.TestCase):
         )
 
     def test_imagem_invalida_nao_grava(self):
-        with patch("routes.aut_fotos.save_file") as save:
+        with patch("routes.fotos_cadastro.save_file") as save:
             response = app.test_client().post(
                 "/auth/fotos/41",
                 headers=self.headers,

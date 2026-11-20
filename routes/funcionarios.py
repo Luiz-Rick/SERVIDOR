@@ -4,9 +4,30 @@ from werkzeug.security import generate_password_hash
 from api import ApiError, audit, body, documento, email, password, text
 from database import fetch_all, fetch_one, transaction
 from routes.admin import administrador_obrigatorio
+from routes.jwt_auth import jwt_permitido
 
 funcionarios_bp = Blueprint("funcionarios", __name__, url_prefix="/funcionarios")
 COLUNAS = "id_funcionario,nome_funcionario AS nome,cpf,email,telefone,cargo,perfil,nivel_acesso_admin,status_funcionario"
+
+
+@funcionarios_bp.get('/frota')
+@jwt_permitido('funcionario')
+def consultar_frota():
+    return jsonify(motos=fetch_all(
+        'SELECT id_motocicleta,marca,modelo,placa,status_motocicleta '
+        'FROM motocicleta ORDER BY id_motocicleta DESC LIMIT 500'
+    ))
+
+
+@funcionarios_bp.get('/reservas')
+@jwt_permitido('funcionario')
+def consultar_reservas():
+    return jsonify(reservas=fetch_all(
+        'SELECT id_locacao,id_motocicleta,status_locacao,data_hora_inicio,'
+        'data_hora_devolucao_prevista FROM locacao '
+        "WHERE status_locacao IN ('RESERVA_PENDENTE','RESERVA_CONFIRMADA') "
+        'ORDER BY id_locacao DESC LIMIT 500'
+    ))
 
 
 @funcionarios_bp.get("")

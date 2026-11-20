@@ -12,7 +12,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from services.contract_vault import canonical
+from services.cofre_contratos import canonical
 
 
 def verify(pdf, manifest, public_key):

@@ -8,7 +8,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from app import app
-from services.contract_mail import deliver_one
+from services.envio_email_contrato import deliver_one
 
 
 def main():

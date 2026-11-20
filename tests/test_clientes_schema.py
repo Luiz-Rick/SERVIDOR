@@ -48,7 +48,7 @@ class ValidationTests(unittest.TestCase):
         with (
             patch.dict(app.config, {"JWT_SECRET_KEY": None}),
             patch.dict("os.environ", {"JWT_SECRET_KEY": ""}),
-            patch("routes.aut.transaction") as tx,
+            patch("routes.autenticacao.transaction") as tx,
         ):
             self.assertEqual(
                 app.test_client().post("/auth/cadastro", json={}).status_code, 503

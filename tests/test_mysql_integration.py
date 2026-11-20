@@ -46,7 +46,7 @@ class MySQLIntegrationTests(unittest.TestCase):
         app.config["UPLOAD_FOLDER"] = self.temp.name
         self.addCleanup(lambda: app.config.update(UPLOAD_FOLDER=self.old_folder))
         for target in (
-            "routes.aut_fotos._agendar_email_cadastro",
+            "routes.fotos_cadastro._agendar_email_cadastro",
             "routes.admin._agendar_email_aprovacao",
         ):
             p = patch(target)
@@ -330,10 +330,10 @@ class MySQLIntegrationTests(unittest.TestCase):
         )["email"]
         with (
             patch(
-                "routes.aut._configuracao_recuperacao",
+                "routes.autenticacao._configuracao_recuperacao",
                 return_value={"configured": True},
             ),
-            patch("routes.aut._enviar_email_recuperacao") as send,
+            patch("routes.autenticacao._enviar_email_recuperacao") as send,
         ):
             self.call("post", "/auth/recuperacao", {"email": address})
             code = send.call_args.args[1]
@@ -788,10 +788,10 @@ class MySQLIntegrationTests(unittest.TestCase):
         )["email"]
         with (
             patch(
-                "routes.aut._configuracao_recuperacao",
+                "routes.autenticacao._configuracao_recuperacao",
                 return_value={"configured": True},
             ),
-            patch("routes.aut._enviar_email_recuperacao") as send,
+            patch("routes.autenticacao._enviar_email_recuperacao") as send,
         ):
             self.call("post", "/auth/recuperacao", {"email": address})
             code = send.call_args.args[1]
@@ -816,10 +816,10 @@ class MySQLIntegrationTests(unittest.TestCase):
         )["email"]
         with (
             patch(
-                "routes.aut._configuracao_recuperacao",
+                "routes.autenticacao._configuracao_recuperacao",
                 return_value={"configured": True},
             ),
-            patch("routes.aut._enviar_email_recuperacao") as send,
+            patch("routes.autenticacao._enviar_email_recuperacao") as send,
         ):
             self.call("post", "/auth/recuperacao", {"email": address})
             code = send.call_args.args[1]
@@ -831,11 +831,11 @@ class MySQLIntegrationTests(unittest.TestCase):
         self.call("get", "/motocicletas", headers=self.staff_headers, status=401)
         with (
             patch(
-                "routes.aut._configuracao_recuperacao",
+                "routes.autenticacao._configuracao_recuperacao",
                 return_value={"configured": True},
             ),
             patch(
-                "routes.aut._enviar_email_recuperacao", side_effect=RuntimeError("SMTP")
+                "routes.autenticacao._enviar_email_recuperacao", side_effect=RuntimeError("SMTP")
             ),
         ):
             self.call("post", "/auth/recuperacao", {"email": address})
@@ -977,6 +977,41 @@ class MySQLIntegrationTests(unittest.TestCase):
             ),
             1,
         )
+
+    def test_35a_frota_multiplas_unidades_paginacao_edicao_e_vendedor(self):
+        self.fleet()
+        base = {
+            "id_anuncio": self.tag,
+            "marca": "Marca",
+            "modelo": self.tag,
+            "ano_fabricacao": 2030,
+            "valor_franquia_padrao": "500.00",
+        }
+        primeira = {**base, "placa": "X" + self.tag[:9], "renavam": self.tag + "01"}
+        segunda = {**base, "placa": "Y" + self.tag[:9], "renavam": self.tag + "02"}
+        a = self.call("post", "/admin/frota", primeira, status=201)["id_motocicleta"]
+        b = self.call("post", "/admin/frota", segunda, status=201)["id_motocicleta"]
+        self.call("post", "/admin/frota", {**segunda, "placa": "Z" + self.tag[:9]}, status=409)
+        pagina = self.call("get", "/admin/frota?limite=1&deslocamento=0")["motos"]
+        self.assertEqual([item["id_motocicleta"] for item in pagina], [b])
+        pagina = self.call("get", "/admin/frota?limite=1&deslocamento=1")["motos"]
+        self.assertEqual([item["id_motocicleta"] for item in pagina], [a])
+        self.call("get", "/admin/frota?limite=501", status=400)
+        self.call("patch", f"/admin/frota/{a}", {"cor": "Azul", "ano_fabricacao": 2031})
+        self.assertEqual(fetch_one("SELECT cor FROM motocicleta WHERE id_motocicleta=%s", (a,))["cor"], "Azul")
+        self.call("patch", f"/admin/frota/{a}", {"status_motocicleta": "INATIVA"}, status=400)
+
+        execute_query("UPDATE funcionario SET cargo='Vendedor' WHERE id_funcionario=%s", (self.staff,))
+        self.call("get", "/funcionarios/frota", headers=self.staff_headers)
+        self.call("get", "/funcionarios/reservas", headers=self.staff_headers)
+        self.call("get", "/admin/frota", headers=self.staff_headers, status=403)
+        self.call("get", "/pagamentos", headers=self.staff_headers, status=403)
+        self.call("post", "/reservas", self.payload(), self.staff_headers, 403)
+        self.call("put", f"/reservas/{a}/aprovar", headers=self.staff_headers, status=403)
+        self.call("patch", f"/admin/frota/{b}", {"cor": "Preta"}, self.staff_headers, 403)
+
+        self.call("post", "/reservas", self.payload(a), self.customer_headers, 201)
+        self.call("patch", f"/admin/frota/{a}", {"cor": "Verde"}, status=409)
 
     def test_36_migracao_em_base_consolidada_preserva_registro_preexistente(self):
         from config import get_db_config

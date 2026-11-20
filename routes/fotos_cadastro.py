@@ -4,7 +4,7 @@ from flask import Blueprint, current_app, g, jsonify, request
 from PIL import Image, UnidentifiedImageError
 
 from database import fetch_one, transaction
-from routes.aut import _agendar_email_cadastro
+from routes.autenticacao import _agendar_email_cadastro
 from routes.jwt_auth import jwt_upload_cadastro_obrigatorio
 from storage import StorageError, save_file
 
