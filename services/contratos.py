@@ -15,7 +15,7 @@ from werkzeug.security import check_password_hash
 
 from api import ApiError, instant, owner, password, text, utcnow
 from database import transaction
-from services.contract_document import (
+from services.documento_contrato import (
     SOURCE_SHA256,
     VERSION,
     make_pdf,
@@ -23,7 +23,7 @@ from services.contract_document import (
     sha256,
     text_blocks,
 )
-from services.contract_vault import (
+from services.cofre_contratos import (
     canonical,
     seal,
     signed_manifest,

@@ -16,7 +16,7 @@ class SessaoPersistenteTests(unittest.TestCase):
         with app.app_context():
             token = criar_token_acesso(1, 'funcionario')
         identidade = {'id': 1, 'status': 'ATIVO', 'versao_token': 0, 'perfil': 'ADMINISTRADOR'}
-        with patch('routes.jwt_auth.fetch_one', return_value=identidade), patch('routes.aut.fetch_one', return_value={'id': 1, 'nome': 'Admin', 'email': 'admin@example.test'}):
+        with patch('routes.jwt_auth.fetch_one', return_value=identidade), patch('routes.autenticacao.fetch_one', return_value={'id': 1, 'nome': 'Admin', 'email': 'admin@example.test'}):
             r = app.test_client().get('/auth/sessao', headers={'Authorization': 'Bearer ' + token})
         self.assertEqual(r.status_code, 200)
         self.assertEqual(r.json['usuario']['perfil'], 'ADMINISTRADOR')

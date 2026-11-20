@@ -1,7 +1,7 @@
 import unittest
 from unittest.mock import patch
 
-from routes.aut import (
+from routes.autenticacao import (
     _configuracao_recuperacao,
     _enviar_email_recuperacao,
     _hash_token_recuperacao_conta,
@@ -48,7 +48,7 @@ class RecuperacaoTests(unittest.TestCase):
         ):
             config = _configuracao_recuperacao()
             self.assertEqual(config["mail_server"], "smtp.example.test")
-            with patch("routes.aut.smtplib.SMTP") as smtp:
+            with patch("routes.autenticacao.smtplib.SMTP") as smtp:
                 _enviar_email_recuperacao("a@example.test", "012345", config)
             smtp.return_value.__enter__.return_value.starttls.assert_called_once()
             message = (

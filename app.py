@@ -16,8 +16,8 @@ from firebase_service import db as firebase_db
 from production_schema import REQUIRED_VERSIONS
 from routes.admin import admin_bp
 from routes.anuncios_motos import anuncios_motos_bp
-from routes.aut import aut_bp
-from routes.aut_fotos import aut_fotos_bp
+from routes.autenticacao import aut_bp
+from routes.fotos_cadastro import aut_fotos_bp
 from routes.clientes import clientes_bp
 from routes.contratos import contratos_bp
 from routes.devolucao import devolucao_bp
@@ -25,7 +25,7 @@ from routes.funcionarios import funcionarios_bp
 from routes.jwt_auth import JWTConfiguracaoError
 from routes.locacoes import locacoes_bp
 from routes.manutencao import manutencao_bp
-from routes.modelo_M import modelo_motocicleta_bp
+from routes.modelos_motocicletas import modelo_motocicleta_bp
 from routes.motocicleta import motocicleta_bp
 from routes.pagamentos import pagamentos_bp
 from routes.reservas import reservas_bp

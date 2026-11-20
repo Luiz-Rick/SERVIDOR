@@ -9,8 +9,8 @@ from email.utils import parseaddr
 
 from api import utcnow
 from database import transaction
-from routes.aut import _configuracao_recuperacao
-from services.contract_vault import canonical
+from routes.autenticacao import _configuracao_recuperacao
+from services.cofre_contratos import canonical
 from services.contratos import validated_artifacts
 
 

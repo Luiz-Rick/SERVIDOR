@@ -10,8 +10,8 @@ from rate_limit import rate_limit
 from routes.admin import administrador_obrigatorio
 from routes.jwt_auth import jwt_obrigatorio, jwt_permitido
 from services import contratos
-from services.contract_document import sha256
-from services.contract_vault import public_keys, unseal, verify_manifest
+from services.documento_contrato import sha256
+from services.cofre_contratos import public_keys, unseal, verify_manifest
 
 contratos_bp = Blueprint("contratos", __name__, url_prefix="/contratos")
 

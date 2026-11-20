@@ -99,7 +99,7 @@ def _proteger(funcao, finalidade):
         tabela = "cliente" if tipo == "cliente" else "funcionario"
         idcol = "id_cliente" if tipo == "cliente" else "id_funcionario"
         statuscol = "status_cliente" if tipo == "cliente" else "status_funcionario"
-        extra = ",perfil" if tipo == "funcionario" else ""
+        extra = ",perfil,cargo" if tipo == "funcionario" else ""
         row = fetch_one(
             f"SELECT {idcol} AS id,{statuscol} AS status,versao_token{extra} FROM {tabela} WHERE {idcol}=%s AND NOT EXISTS (SELECT 1 FROM sessao_revogada WHERE jti=%s)",
             (int(claim["sub"]), claim["jti"]),
@@ -117,11 +117,24 @@ def _proteger(funcao, finalidade):
             or row["versao_token"] != claim["versao"]
         ):
             raise ApiError("Sessão revogada ou usuário indisponível.", 401)
+        if tipo == "funcionario" and (row.get("cargo") or "").strip().casefold() == "vendedor":
+            consultas = {
+                ("GET", "/funcionarios/frota"),
+                ("GET", "/funcionarios/reservas"),
+                ("GET", "/auth/sessao"),
+                ("GET", "/auth/me"),
+                ("GET", "/auth/sessoes"),
+                ("POST", "/auth/logout"),
+                ("POST", "/auth/senha"),
+            }
+            if (request.method, request.path.rstrip("/")) not in consultas:
+                raise ApiError("Acesso restrito ao vendedor.", 403)
         g.identidade_jwt = {
             "id": int(claim["sub"]),
             "tipo_usuario": tipo,
             **{k: claim[k] for k in ("finalidade", "jti", "iat", "exp", "versao")},
             "perfil": row.get("perfil"),
+            "cargo": row.get("cargo"),
         }
         return funcao(*args, **kwargs)
 

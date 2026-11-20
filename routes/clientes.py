@@ -46,9 +46,7 @@ def _check(id):
 @clientes_bp.get("")
 @jwt_obrigatorio
 def listar_clientes():
-    filtro = (
-        " WHERE id_cliente=%s" if g.identidade_jwt["tipo_usuario"] == "cliente" else ""
-    )
+    filtro = " WHERE id_cliente=%s" if g.identidade_jwt["tipo_usuario"] == "cliente" else ""
     params = (g.identidade_jwt["id"],) if filtro else ()
     return jsonify(
         [

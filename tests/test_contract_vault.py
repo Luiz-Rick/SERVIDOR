@@ -6,7 +6,7 @@ import unittest
 from unittest.mock import patch
 
 from config import ConfigurationError
-from services.contract_vault import seal, signed_manifest, unseal, verify_manifest
+from services.cofre_contratos import seal, signed_manifest, unseal, verify_manifest
 
 
 class ContractVaultTests(unittest.TestCase):

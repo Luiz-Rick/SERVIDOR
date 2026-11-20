@@ -14,7 +14,7 @@ from werkzeug.security import generate_password_hash
 
 from api import utcnow
 from database import execute_query, fetch_one
-from services.contract_vault import unseal, verify_manifest
+from services.cofre_contratos import unseal, verify_manifest
 from tests import app
 from tests import test_mysql_integration as fixture
 
@@ -401,7 +401,7 @@ class ContractSigningTests(unittest.TestCase):
         self.call("put", path, data, self.staff_headers)
 
     def test_email_com_pdf_sem_foto_e_nova_tentativa(self):
-        from services.contract_mail import deliver_one
+        from services.envio_email_contrato import deliver_one
 
         doc, signature = self.signed()
         target = fetch_one(
@@ -411,11 +411,11 @@ class ContractSigningTests(unittest.TestCase):
         with (
             app.app_context(),
             patch(
-                "services.contract_mail._configuracao_recuperacao", return_value=MAIL
+                "services.envio_email_contrato._configuracao_recuperacao", return_value=MAIL
             ),
         ):
             with patch(
-                "services.contract_mail.smtplib.SMTP",
+                "services.envio_email_contrato.smtplib.SMTP",
                 side_effect=OSError("Falha SMTP de teste"),
             ):
                 self.assertFalse(deliver_one(target))
@@ -429,7 +429,7 @@ class ContractSigningTests(unittest.TestCase):
                 (job["id_email"],),
             )
             transport = MagicMock()
-            with patch("services.contract_mail.smtplib.SMTP", return_value=transport):
+            with patch("services.envio_email_contrato.smtplib.SMTP", return_value=transport):
                 self.assertTrue(deliver_one(target))
             message = transport.__enter__.return_value.send_message.call_args.args[0]
             self.assertEqual(

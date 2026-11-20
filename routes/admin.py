@@ -11,7 +11,7 @@ from database import (
     fetch_one,
     transaction,
 )
-from routes.aut import _agendar_email_aprovacao
+from routes.autenticacao import _agendar_email_aprovacao
 from routes.jwt_auth import jwt_permitido
 
 admin_bp = Blueprint("admin", __name__, url_prefix="/admin")
@@ -37,7 +37,19 @@ def administrador_obrigatorio(funcao):
 @admin_bp.get('/frota')
 @administrador_obrigatorio
 def frota_listar():
-    return jsonify(motos=fetch_all("SELECT m.id_motocicleta,m.id_modelo,m.placa,m.marca,m.modelo,m.status_motocicleta FROM motocicleta m ORDER BY m.id_motocicleta DESC"))
+    try:
+        limite = integer(int(request.args.get('limite', '500')), 'limite', 1, 500)
+        deslocamento = integer(int(request.args.get('deslocamento', '0')), 'deslocamento', 0)
+    except ValueError:
+        raise ApiError('Paginação inválida.') from None
+    motos = fetch_all(
+        'SELECT m.id_motocicleta,m.id_modelo,m.placa,m.renavam,m.chassi,'
+        'm.marca,m.modelo,m.ano_fabricacao,m.cor,m.valor_franquia_padrao,'
+        'm.status_motocicleta FROM motocicleta m '
+        'ORDER BY m.id_motocicleta DESC LIMIT %s OFFSET %s',
+        (limite, deslocamento),
+    )
+    return jsonify(motos=motos)
 
 
 @admin_bp.post('/frota')
@@ -81,6 +93,43 @@ def frota_criar():
     return jsonify(id_motocicleta=bike_id, id_modelo=model_id, message='Unidade cadastrada'), 201
 
 
+@admin_bp.patch('/frota/<int:id_motocicleta>')
+@administrador_obrigatorio
+def frota_editar(id_motocicleta):
+    data = body()
+    permitidos = {'placa', 'renavam', 'chassi', 'cor', 'ano_fabricacao', 'valor_franquia_padrao'}
+    if not data or set(data) - permitidos:
+        raise ApiError('Informe apenas campos editáveis da unidade.')
+    validadores = {
+        'placa': lambda value: text(value, 'placa', 10).upper(),
+        'renavam': lambda value: text(value, 'renavam', 15),
+        'chassi': lambda value: text(value, 'chassi', 20, True),
+        'cor': lambda value: text(value, 'cor', 30, True),
+        'ano_fabricacao': lambda value: integer(value, 'ano_fabricacao', 1900, 2200),
+        'valor_franquia_padrao': lambda value: money(value, 'valor_franquia_padrao'),
+    }
+    alteracoes = {key: validadores[key](value) for key, value in data.items()}
+    with transaction() as cur:
+        cur.execute(
+            'SELECT id_motocicleta,status_motocicleta FROM motocicleta '
+            'WHERE id_motocicleta=%s FOR UPDATE', (id_motocicleta,),
+        )
+        moto = cur.fetchone()
+        if not moto:
+            raise ApiError('Motocicleta não encontrada.', 404)
+        cur.execute('SELECT 1 FROM locacao WHERE id_motocicleta=%s LIMIT 1', (id_motocicleta,))
+        if cur.fetchone() or moto['status_motocicleta'] != 'DISPONIVEL':
+            raise ApiError('Unidade com histórico ou indisponível não pode ser editada.', 409)
+        cur.execute(
+            'UPDATE motocicleta SET '
+            + ','.join(f'{key}=%s' for key in alteracoes)
+            + ' WHERE id_motocicleta=%s',
+            (*alteracoes.values(), id_motocicleta),
+        )
+        audit(cur, 'EDITAR_MOTOCICLETA', 'motocicleta', id_motocicleta)
+    return jsonify(message='Unidade atualizada')
+
+
 def _serializar_cadastro(registro):
     return {
         "id": registro["id_cliente"],
@@ -92,6 +141,7 @@ def _serializar_cadastro(registro):
         "telefone": registro["telefone"],
         "cnh_numero": registro["cnh_numero"],
         "cnh_validade": registro["cnh_validade"],
+        "cnh_categoria": registro["cnh_categoria"],
         "nome_contato_emergencia": registro["nome_contato_emergencia"],
         "telefone_contato_emergencia": registro["telefone_contato_emergencia"],
         "cep": registro["cep"],
@@ -122,7 +172,7 @@ def listar_cadastros():
         registros = fetch_all(
             f"""
             SELECT c.id_cliente, c.nome_cliente, c.email, c.cpf, c.rg,
-                c.data_nascimento, c.telefone, c.cnh_numero, c.cnh_validade,
+                c.data_nascimento, c.telefone, c.cnh_numero, c.cnh_validade, c.cnh_categoria,
                 c.nome_contato_emergencia, c.telefone_contato_emergencia,
                 c.cep, c.logradouro, c.numero_endereco, c.complemento,
                 c.cidade, c.uf, c.status_cliente, c.data_cadastro

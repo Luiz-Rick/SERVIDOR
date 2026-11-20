@@ -44,9 +44,36 @@ class LocacaoContractTests(unittest.TestCase):
         import pymysql
 
         with patch(
-            "routes.anuncios_motos.fetch_all",
+            "routes.anuncios_motos.transaction",
             side_effect=pymysql.ProgrammingError(1146, "secret_schema.table_missing"),
         ):
             response = app.test_client().get("/catalogo-motos")
         self.assertEqual(response.status_code, 503)
         self.assertNotIn("secret_schema", response.text)
+
+    def test_catalogo_preserva_ordem_e_dados_completos(self):
+        def anuncio(id, nome):
+            return {
+                "id_anuncio": id, "nome": nome, "categoria": "Urbana",
+                "cilindrada": "160cc", "cambio": "Manual", "consumo": "40km/l",
+                "preco_dia": Decimal("79.90"), "imagem": "moto.jpg",
+                "ano_fabricacao": 2026, "descricao": "Descricao completa",
+                "indicacao": "Cidade", "destaque": None,
+                "disponivel_para_aluguel": 1, "ativo": 1,
+                "id_modelo": None, "fotos_json": "[]",
+            }
+
+        with patch("routes.anuncios_motos.transaction") as tx:
+            cursor = tx.return_value.__enter__.return_value
+            cursor.fetchall.side_effect = (
+                [{"id_anuncio": "b"}, {"id_anuncio": "a"}],
+                [anuncio("a", "Zebra"), anuncio("b", "Alfa")],
+            )
+            response = app.test_client().get("/catalogo-motos")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            [item["id"] for item in response.json["anuncios"]], ["b", "a"]
+        )
+        self.assertEqual(
+            response.json["anuncios"][0]["descricao"], "Descricao completa"
+        )

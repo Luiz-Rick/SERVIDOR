@@ -6,7 +6,7 @@ from flask import Blueprint, jsonify
 from PIL import Image, UnidentifiedImageError
 
 from api import ApiError, body, boolean, integer, money, text
-from database import fetch_all, fetch_one, transaction
+from database import fetch_one, transaction
 from routes.admin import administrador_obrigatorio
 
 anuncios_motos_bp = Blueprint("anuncios_motos", __name__, url_prefix="/catalogo-motos")
@@ -35,11 +35,22 @@ def _serializar(row):
 
 @anuncios_motos_bp.get("")
 def listar_anuncios():
+    # Ordenar apenas as chaves evita carregar descricao/fotos_json no buffer
+    # de ordenacao do MySQL; buscar os dados completos depois preserva o contrato.
+    with transaction() as cur:
+        cur.execute("SELECT id_anuncio FROM anuncio_moto ORDER BY nome LIMIT 500")
+        ids = [row["id_anuncio"] for row in cur.fetchall()]
+        if not ids:
+            return jsonify(anuncios=[])
+        cur.execute(
+            "SELECT * FROM anuncio_moto WHERE id_anuncio IN ("
+            + ",".join(["%s"] * len(ids))
+            + ")",
+            ids,
+        )
+        por_id = {row["id_anuncio"]: row for row in cur.fetchall()}
     return jsonify(
-        anuncios=[
-            _serializar(row)
-            for row in fetch_all("SELECT * FROM anuncio_moto ORDER BY nome LIMIT 500")
-        ]
+        anuncios=[_serializar(por_id[id]) for id in ids]
     )
 
 
