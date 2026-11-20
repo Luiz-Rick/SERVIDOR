@@ -138,7 +138,7 @@ def migrate(connection, initialize=False):
                     (checksum,),
                 )
                 connection.commit()
-            for version in ("002_contratos_assinados",):
+            for version in ("002_contratos_assinados", "003_motivo_rejeicao"):
                 extra_script = (BASE / "migrations" / f"{version}.sql").read_text(
                     encoding="utf-8"
                 )

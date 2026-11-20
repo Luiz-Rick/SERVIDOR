@@ -151,6 +151,7 @@ def _serializar_cadastro(registro):
         "cidade": registro["cidade"],
         "uf": registro["uf"],
         "status": registro["status_cliente"],
+        "motivo_rejeicao": registro.get("motivo_rejeicao"),
         "data_cadastro": registro["data_cadastro"],
         "documentos": {
             nome: f"/admin/cadastros/{registro['id_cliente']}/documentos/{nome}"
@@ -175,7 +176,7 @@ def listar_cadastros():
                 c.data_nascimento, c.telefone, c.cnh_numero, c.cnh_validade, c.cnh_categoria,
                 c.nome_contato_emergencia, c.telefone_contato_emergencia,
                 c.cep, c.logradouro, c.numero_endereco, c.complemento,
-                c.cidade, c.uf, c.status_cliente, c.data_cadastro
+                c.cidade, c.uf, c.status_cliente, c.motivo_rejeicao, c.data_cadastro
             FROM cliente c
             {filtro}
             ORDER BY c.data_cadastro DESC
@@ -193,11 +194,16 @@ def listar_cadastros():
 @admin_bp.route("/cadastros/<int:id_cliente>/status", methods=["PUT"])
 @administrador_obrigatorio
 def decidir_cadastro(id_cliente):
-
-    status = text(body().get("status"), "status", 20)
+    data = body()
+    status = text(data.get("status"), "status", 20)
     novo_status = {"aprovado": "APROVADO", "rejeitado": "REJEITADO"}.get(status)
     if not novo_status:
         raise ApiError("Informe status aprovado ou rejeitado.")
+    motivo_rejeicao = (
+        text(data.get("motivo_rejeicao"), "motivo_rejeicao", 500)
+        if novo_status == "REJEITADO"
+        else None
+    )
     with transaction() as cur:
         cur.execute(
             "SELECT nome_cliente,email,status_cliente,documentos_enviados FROM cliente WHERE id_cliente=%s FOR UPDATE",
@@ -211,13 +217,13 @@ def decidir_cadastro(id_cliente):
                 "Envio completo dos documentos é necessário para aprovação.", 409
             )
         cur.execute(
-            "UPDATE cliente SET status_cliente=%s,data_analise=CURRENT_TIMESTAMP,id_funcionario_analise=%s WHERE id_cliente=%s",
-            (novo_status, g.identidade_jwt["id"], id_cliente),
+            "UPDATE cliente SET status_cliente=%s,data_analise=CURRENT_TIMESTAMP,id_funcionario_analise=%s,motivo_rejeicao=%s WHERE id_cliente=%s",
+            (novo_status, g.identidade_jwt["id"], motivo_rejeicao, id_cliente),
         )
         audit(cur, novo_status, "cliente", id_cliente)
     if novo_status == "APROVADO":
         _agendar_email_aprovacao(cadastro["nome_cliente"], cadastro["email"])
-    return jsonify(id=id_cliente, status=novo_status)
+    return jsonify(id=id_cliente, status=novo_status, motivo_rejeicao=motivo_rejeicao)
 
 
 @admin_bp.route("/cadastros/<int:id_cliente>/documentos/<tipo>", methods=["GET"])

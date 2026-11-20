@@ -6,7 +6,12 @@ from pathlib import Path
 
 BASE = Path(__file__).parent / "database"
 BRIDGE_VERSION = "000_compatibilidade_producao"
-REQUIRED_VERSIONS = (BRIDGE_VERSION, "001_operacional", "002_contratos_assinados")
+REQUIRED_VERSIONS = (
+    BRIDGE_VERSION,
+    "001_operacional",
+    "002_contratos_assinados",
+    "003_motivo_rejeicao",
+)
 CUSTOMER_STATES = ("PENDENTE", "APROVADO", "REJEITADO", "ATIVO", "INATIVO", "BLOQUEADO")
 BRIDGE_COLUMNS = (
     ("data_analise", "DATETIME NULL"),
@@ -45,7 +50,7 @@ def preflight(cursor):
         if table == "anuncio_moto" and table not in current:
             continue
         if table == "cliente":
-            names = names - {name for name, _ in BRIDGE_COLUMNS}
+            names = names - {name for name, _ in BRIDGE_COLUMNS} - {"motivo_rejeicao"}
         missing = names - set(current.get(table, {}))
         if missing:
             raise RuntimeError(
