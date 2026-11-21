@@ -11,6 +11,7 @@ REQUIRED_VERSIONS = (
     "001_operacional",
     "002_contratos_assinados",
     "003_motivo_rejeicao",
+    "004_pagamentos_financeiro",
 )
 CUSTOMER_STATES = ("PENDENTE", "APROVADO", "REJEITADO", "ATIVO", "INATIVO", "BLOQUEADO")
 BRIDGE_COLUMNS = (

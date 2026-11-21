@@ -138,7 +138,7 @@ def migrate(connection, initialize=False):
                     (checksum,),
                 )
                 connection.commit()
-            for version in ("002_contratos_assinados", "003_motivo_rejeicao"):
+            for version in ("002_contratos_assinados", "003_motivo_rejeicao", "004_pagamentos_financeiro"):
                 extra_script = (BASE / "migrations" / f"{version}.sql").read_text(
                     encoding="utf-8"
                 )
@@ -151,6 +151,41 @@ def migrate(connection, initialize=False):
                     raise RuntimeError(f"Checksum divergente na migração {version}.")
                 if not previous:
                     statements(cur, extra_script)
+                    if version == "004_pagamentos_financeiro":
+                        columns = {
+                            "ambiente": "VARCHAR(10) NOT NULL DEFAULT 'test'",
+                            "status_externo": "VARCHAR(20) NULL",
+                            "valor_aprovado": "DECIMAL(10,2) NULL",
+                            "valor_estornado": "DECIMAL(10,2) NULL",
+                            "moeda": "VARCHAR(3) NULL",
+                            "taxa": "DECIMAL(10,2) NULL",
+                            "motivo_estorno": "VARCHAR(500) NULL",
+                            "data_criacao": "DATETIME NULL",
+                            "data_atualizacao": "DATETIME NULL",
+                            "estornado_em": "DATETIME NULL",
+                        }
+                        cur.execute(
+                            "SELECT COLUMN_NAME FROM information_schema.COLUMNS "
+                            "WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='pagamento'"
+                        )
+                        existentes = {row["COLUMN_NAME"] for row in cur.fetchall()}
+                        for name, definition in columns.items():
+                            if name not in existentes:
+                                cur.execute(
+                                    f"ALTER TABLE pagamento ADD COLUMN {name} {definition}"
+                                )
+                        cur.execute(
+                            "UPDATE pagamento SET data_criacao=COALESCE(data_criacao,criado_em)"
+                        )
+                        cur.execute(
+                            "SHOW INDEX FROM pagamento "
+                            "WHERE Key_name='idx_pagamento_data_criacao'"
+                        )
+                        if not cur.fetchone():
+                            cur.execute(
+                                "CREATE INDEX idx_pagamento_data_criacao "
+                                "ON pagamento (data_criacao,status)"
+                            )
                     cur.execute(
                         "INSERT INTO schema_migration (version,checksum) VALUES (%s,%s)",
                         (version, extra_checksum),
