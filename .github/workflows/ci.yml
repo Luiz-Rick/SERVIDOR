@@ -20,8 +20,11 @@ jobs:
           --health-interval=10s --health-timeout=5s --health-retries=10
     steps:
       - uses: actions/checkout@v4
+      - name: Checkout schema and migrations isolados
+        uses: actions/checkout@v4
         with:
-          submodules: recursive
+          repository: Luiz-Rick/database
+          path: database
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
