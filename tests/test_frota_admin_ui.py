@@ -33,7 +33,18 @@ class FrotaAdminUITests(unittest.TestCase):
         def transaction():
             yield cursor
         with patch('routes.jwt_auth.fetch_one', return_value=self.identity), patch('routes.funcionarios.transaction', transaction):
-            response = self.client.post('/funcionarios', headers=self.headers, json={'nome':'Teste Admin', 'cpf':'52998224725', 'email':'teste@example.com', 'senha':'SenhaTeste123', 'perfil':'ADMINISTRADOR', 'nivel_acesso_admin':'TOTAL'})
+            response = self.client.post(
+                '/funcionarios',
+                headers=self.headers,
+                json={
+                    'nome': 'Teste Admin',
+                    'cpf': '52998224725',
+                    'email': 'teste@example.com',
+                    'senha': 'Senha!Teste123',
+                    'perfil': 'ADMINISTRADOR',
+                    'nivel_acesso_admin': 'TOTAL',
+                },
+            )
         self.assertEqual(response.status_code, 403)
         self.assertFalse(any('INSERT INTO funcionario' in sql for sql in cursor.queries))
 
