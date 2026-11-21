@@ -277,13 +277,41 @@ def dashboard():
         metricas = fetch_one(
             """
             SELECT
-                COUNT(CASE WHEN status_locacao = 'FINALIZADA'
-                    AND data_hora_devolucao_real >= DATE_FORMAT(CURRENT_DATE, '%%Y-%%m-01')
+                COUNT(CASE WHEN p.status IN ('CONFIRMADO','ESTORNADO')
                     THEN 1 END) AS vendas_mes,
-                COALESCE(SUM(CASE WHEN status_locacao = 'FINALIZADA'
-                    AND data_hora_devolucao_real >= DATE_FORMAT(CURRENT_DATE, '%%Y-%%m-01')
-                    THEN valor_total_final ELSE 0 END), 0) AS receita_mes
-            FROM locacao
+                COALESCE(SUM(CASE WHEN p.status='CONFIRMADO'
+                    THEN COALESCE(p.valor_aprovado,p.valor) ELSE 0 END), 0) AS receita_mes,
+                COUNT(CASE WHEN p.status='ESTORNADO' THEN 1 END) AS devolucoes_mes,
+                COALESCE(SUM(CASE WHEN p.status='ESTORNADO'
+                    THEN COALESCE(p.valor_estornado, p.valor_aprovado, p.valor) ELSE 0 END), 0) AS devolvido_mes,
+                COALESCE(SUM(CASE WHEN p.status='CONFIRMADO'
+                    THEN COALESCE(p.taxa,0) ELSE 0 END), 0) AS taxas_mes
+            FROM pagamento p
+            WHERE COALESCE(p.data_criacao,p.criado_em) >= DATE_FORMAT(CURRENT_DATE, '%%Y-%%m-01')
+              AND COALESCE(p.data_criacao,p.criado_em) < DATE_ADD(DATE_FORMAT(CURRENT_DATE, '%%Y-%%m-01'), INTERVAL 1 MONTH)
+            """
+        )
+        vendas = fetch_all(
+            """
+            SELECT p.id_pagamento, p.id_locacao,
+                   COALESCE(p.valor_aprovado,p.valor) AS valor,
+                   p.forma_pagamento, p.status, p.status_externo,
+                   p.moeda, p.ambiente, p.codigo_transacao,
+                   COALESCE(p.data_criacao,p.criado_em) AS data_venda,
+                   p.confirmado_em, p.estornado_em,
+                   c.nome_cliente AS cliente,
+                   l.codigo_contrato,
+                   CONCAT(m.marca,' ',m.modelo) AS motocicleta,
+                   p.descricao,
+                   p.motivo_estorno
+            FROM pagamento p
+            JOIN locacao l ON l.id_locacao=p.id_locacao
+            JOIN cliente c ON c.id_cliente=l.id_cliente
+            JOIN motocicleta m ON m.id_motocicleta=l.id_motocicleta
+            WHERE COALESCE(p.data_criacao,p.criado_em) >= DATE_FORMAT(CURRENT_DATE, '%%Y-%%m-01')
+              AND COALESCE(p.data_criacao,p.criado_em) < DATE_ADD(DATE_FORMAT(CURRENT_DATE, '%%Y-%%m-01'), INTERVAL 1 MONTH)
+            ORDER BY COALESCE(p.data_criacao,p.criado_em) DESC, p.id_pagamento DESC
+            LIMIT 500
             """
         )
         motos = fetch_one(
@@ -303,6 +331,10 @@ def dashboard():
             {
                 "vendas_mes": metricas["vendas_mes"] or 0,
                 "receita_mes": float(metricas["receita_mes"] or 0),
+                "devolucoes_mes": metricas["devolucoes_mes"] or 0,
+                "devolvido_mes": float(metricas["devolvido_mes"] or 0),
+                "taxas_mes": float(metricas["taxas_mes"] or 0),
+                "vendas": vendas,
                 "motos_cadastradas": motos["total"] or 0,
                 "vendedores": vendedores,
             }
