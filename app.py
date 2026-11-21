@@ -28,6 +28,7 @@ from routes.manutencao import manutencao_bp
 from routes.modelos_motocicletas import modelo_motocicleta_bp
 from routes.motocicleta import motocicleta_bp
 from routes.pagamentos import pagamentos_bp
+from routes.pagamentos_mercado import pagamentos_mp_bp
 from routes.reservas import reservas_bp
 from routes.sinistros import sinistros_bp
 
@@ -152,6 +153,7 @@ app.register_blueprint(motocicleta_bp)
 app.register_blueprint(reservas_bp)
 app.register_blueprint(locacoes_bp)
 app.register_blueprint(pagamentos_bp)
+app.register_blueprint(pagamentos_mp_bp)
 app.register_blueprint(devolucao_bp)
 app.register_blueprint(sinistros_bp)
 app.register_blueprint(manutencao_bp)

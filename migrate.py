@@ -138,7 +138,11 @@ def migrate(connection, initialize=False):
                     (checksum,),
                 )
                 connection.commit()
-            for version in ("002_contratos_assinados", "003_motivo_rejeicao"):
+            for version in (
+                "002_contratos_assinados",
+                "003_motivo_rejeicao",
+                "004_pagamentos_financeiro",
+            ):
                 extra_script = (BASE / "migrations" / f"{version}.sql").read_text(
                     encoding="utf-8"
                 )
@@ -150,6 +154,35 @@ def migrate(connection, initialize=False):
                 if previous and previous["checksum"] != extra_checksum:
                     raise RuntimeError(f"Checksum divergente na migração {version}.")
                 if not previous:
+                    if version == "004_pagamentos_financeiro":
+                        additions = [
+                            ("ambiente", "VARCHAR(10) NOT NULL DEFAULT 'test'"),
+                            ("status_externo", "VARCHAR(20) NULL"),
+                            ("valor_aprovado", "DECIMAL(12,2) NULL"),
+                            ("moeda", "VARCHAR(3) NULL"),
+                            ("taxa", "DECIMAL(10,2) NULL"),
+                            (
+                                "data_criacao",
+                                "TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP",
+                            ),
+                            (
+                                "data_atualizacao",
+                                "TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP "
+                                "ON UPDATE CURRENT_TIMESTAMP",
+                            ),
+                        ]
+                        for name, definition in additions:
+                            cur.execute(
+                                "SELECT 1 FROM information_schema.COLUMNS "
+                                "WHERE TABLE_SCHEMA=DATABASE() "
+                                "AND TABLE_NAME='pagamento' AND COLUMN_NAME=%s",
+                                (name,),
+                            )
+                            if not cur.fetchone():
+                                cur.execute(
+                                    f"ALTER TABLE pagamento "
+                                    f"ADD COLUMN `{name}` {definition}"
+                                )
                     statements(cur, extra_script)
                     cur.execute(
                         "INSERT INTO schema_migration (version,checksum) VALUES (%s,%s)",
