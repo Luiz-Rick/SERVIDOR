@@ -2,13 +2,20 @@ import unittest
 from unittest.mock import patch
 
 from tests import app
+from production_schema import REQUIRED_VERSIONS
 
 
 class HealthCheckTests(unittest.TestCase):
     def setUp(self):
         self.client = app.test_client()
 
-    @patch("app.fetch_one", side_effect=[{"health": 1}, {"total": 3}])
+    @patch(
+        "app.fetch_one",
+        side_effect=[
+            {"health": 1},
+            {"total": len(REQUIRED_VERSIONS)},
+        ],
+    )
     def test_health_check_validates_database(self, fetch_one_mock):
         resposta = self.client.get("/api/status")
 
