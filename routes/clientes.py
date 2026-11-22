@@ -1,6 +1,6 @@
 from flask import Blueprint, g, jsonify
 
-from api import ApiError, audit, body, day, documento, email, text
+from api import ApiError, audit, body, day, documento, text
 from database import fetch_all, fetch_one, transaction
 from routes.jwt_auth import jwt_obrigatorio
 
@@ -106,7 +106,7 @@ def atualizar_cliente(id):
     if "cpf" in values:
         values["cpf"] = documento(values["cpf"], "CPF")
     if "email" in data:
-        values["email"] = email(data["email"])
+        raise ApiError("O e-mail não pode ser alterado por este endpoint.", 400)
     if "data_nascimento" in data:
         values["data_nascimento"] = day(data["data_nascimento"], "data_nascimento")
     if "endereco" in data:

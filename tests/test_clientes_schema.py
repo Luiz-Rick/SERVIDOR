@@ -133,6 +133,24 @@ class JWTTests(unittest.TestCase):
                 400,
             )
 
+    def test_cliente_nao_pode_alterar_email_no_perfil(self):
+        with (
+            patch(
+                "routes.jwt_auth.fetch_one",
+                return_value={"status": "ATIVO", "versao_token": 0},
+            ),
+            patch("routes.clientes.fetch_one", return_value={"id_cliente": 41}),
+            patch("routes.clientes.transaction") as tx,
+        ):
+            resposta = self.client.put(
+                "/clientes/41",
+                json={"email": "novo@example.test"},
+                headers={"Authorization": "Bearer " + self.token},
+            )
+        self.assertEqual(resposta.status_code, 400)
+        self.assertIn("e-mail não pode ser alterado", resposta.json["error"])
+        tx.assert_not_called()
+
     def test_cliente_nao_pode_ver_outro_cliente(self):
         with (
             patch(
