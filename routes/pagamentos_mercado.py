@@ -370,4 +370,12 @@ def webhook_mercado_pago():
                 pagamento_id,
             ),
         )
+        if novo_status == "CONFIRMADO":
+            # Pagamento aprovado confirma a reserva automaticamente. A retirada
+            # continua dependendo das demais validações operacionais.
+            cur.execute(
+                "UPDATE locacao SET status_locacao='RESERVA_CONFIRMADA' "
+                "WHERE id_locacao=%s AND status_locacao='RESERVA_PENDENTE'",
+                (pagamento["id_locacao"],),
+            )
     return jsonify(message=f"Pagamento {novo_status.lower()}"), 200
