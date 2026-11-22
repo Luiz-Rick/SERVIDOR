@@ -1,0 +1,81 @@
+-- LocaJá - instalação completa para MySQL 8+
+-- Execute em um banco novo. Este arquivo não deve ser usado sobre um banco
+-- que já contenha dados de produção.
+
+CREATE DATABASE IF NOT EXISTS `loca_ja`
+  CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+USE `loca_ja`;
+
+SET NAMES utf8mb4;
+SET time_zone = '+00:00';
+
+SOURCE ../loca_ja.sql;
+
+ALTER TABLE cliente
+  ADD COLUMN versao_token INT NOT NULL DEFAULT 0,
+  ADD COLUMN documentos_enviados TINYINT(1) NOT NULL DEFAULT 0,
+  ADD COLUMN cnh_categoria VARCHAR(4) NULL;
+
+ALTER TABLE funcionario
+  ADD COLUMN versao_token INT NOT NULL DEFAULT 0;
+
+ALTER TABLE motocicleta
+  ADD COLUMN id_modelo INT NULL;
+
+ALTER TABLE anuncio_moto
+  ADD COLUMN id_modelo INT NULL,
+  ADD COLUMN fotos_json JSON NULL;
+
+ALTER TABLE locacao
+  ADD COLUMN id_anuncio VARCHAR(80) NULL;
+
+SOURCE ../migrations/001_operacional.sql;
+SOURCE ../migrations/002_contratos_assinados.sql;
+SOURCE ../migrations/005_extras_locacao.sql;
+
+ALTER TABLE pagamento
+  ADD COLUMN ambiente VARCHAR(10) NOT NULL DEFAULT 'test',
+  ADD COLUMN status_externo VARCHAR(20) NULL,
+  ADD COLUMN valor_aprovado DECIMAL(12,2) NULL,
+  ADD COLUMN moeda VARCHAR(3) NULL,
+  ADD COLUMN taxa DECIMAL(10,2) NULL,
+  ADD COLUMN data_criacao TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP,
+  ADD COLUMN data_atualizacao TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP;
+
+ALTER TABLE motocicleta
+  ADD CONSTRAINT fk_moto_modelo
+  FOREIGN KEY (id_modelo) REFERENCES modelo_motocicleta(id_modelo)
+  ON DELETE RESTRICT;
+
+ALTER TABLE anuncio_moto
+  ADD CONSTRAINT fk_anuncio_modelo
+  FOREIGN KEY (id_modelo) REFERENCES modelo_motocicleta(id_modelo)
+  ON DELETE RESTRICT;
+
+ALTER TABLE locacao
+  ADD CONSTRAINT fk_locacao_anuncio
+  FOREIGN KEY (id_anuncio) REFERENCES anuncio_moto(id_anuncio)
+  ON DELETE RESTRICT;
+
+ALTER TABLE cliente
+  ADD CONSTRAINT fk_cliente_analista
+  FOREIGN KEY (id_funcionario_analise) REFERENCES funcionario(id_funcionario)
+  ON DELETE RESTRICT;
+
+CREATE INDEX idx_locacao_disponibilidade
+  ON locacao (id_motocicleta,status_locacao,data_hora_inicio,data_hora_devolucao_prevista);
+
+CREATE TABLE IF NOT EXISTS schema_migration (
+  version VARCHAR(100) PRIMARY KEY,
+  checksum CHAR(64) NOT NULL,
+  applied_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+INSERT INTO schema_migration (version, checksum) VALUES
+ ('000_compatibilidade_producao','6e10e744ed11ddc71eb50551ce8d3cb8d783157e8905d00b8309e348f6d26e1d'),
+ ('001_operacional','0ee21f9cd178a4a07896aa96753f3861b40b7a2e0a36a492d5ca74eb6f3d7d8b'),
+ ('002_contratos_assinados','0ba3b7f5e5af9f0cc072e398db325c92121400cc9adce020a6fca557b0a65a07'),
+ ('003_motivo_rejeicao','47f628644a38f04e258d38eafba15910b1905a7163277cb1db56c2f50cb57d77'),
+ ('004_pagamentos_financeiro','558848341d083636f91038081c91ebec01fb676b54c55a1f2424bda81a93b897'),
+ ('005_extras_locacao','1f9cef92b26318051be929afccb8d47bfd772604decc696cca76189823f45a5d')
+ON DUPLICATE KEY UPDATE checksum=VALUES(checksum);
