@@ -826,7 +826,7 @@ class MySQLIntegrationTests(unittest.TestCase):
         self.call(
             "post",
             "/auth/recuperacao/confirmar",
-            {"email": address, "token": code, "nova_senha": "SenhaNova456"},
+            {"email": address, "token": code, "nova_senha": "R3def!nirSenha2026"},
         )
         self.call("get", "/motocicletas", headers=self.staff_headers, status=401)
         with (
