@@ -6,6 +6,7 @@ __pycache__/
 .pytest_cache/
 venv/
 env/
+.venv/
 uploads/
 build/
 .dart_tool/
