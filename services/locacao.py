@@ -133,6 +133,18 @@ def create(data):
         text(anuncio_id, "id_anuncio", 80)
     if unidade is None and anuncio_id is None:
         raise ApiError("Informe id_anuncio ou id_motocicleta.")
+    extras_solicitados = data.get("extras", [])
+    if extras_solicitados is None:
+        extras_solicitados = []
+    if not isinstance(extras_solicitados, list):
+        raise ApiError("extras deve ser uma lista.")
+    extras_quantidades = {}
+    for item in extras_solicitados:
+        if not isinstance(item, dict):
+            raise ApiError("Cada extra deve informar id_extra e quantidade.")
+        extra_id = integer(item.get("id_extra"), "id_extra")
+        quantidade = integer(item.get("quantidade", 1), "quantidade", 1, 50)
+        extras_quantidades[extra_id] = extras_quantidades.get(extra_id, 0) + quantidade
     with transaction() as cur:
         # Cliente primeiro também serializa reservas do mesmo usuário.
         cur.execute(
@@ -203,7 +215,42 @@ def create(data):
             minimum=Decimal("0.01"),
         )
         dias = math.ceil((fim - inicio).total_seconds() / 86400)
-        total = money(diaria * dias, "valor_base_locacao")
+        extras_calculados = []
+        extras_total = Decimal("0")
+        for extra_id, quantidade in sorted(extras_quantidades.items()):
+            cur.execute(
+                "SELECT * FROM equipamento_extra WHERE id_extra=%s FOR UPDATE",
+                (extra_id,),
+            )
+            extra = cur.fetchone()
+            if not extra or not extra["ativo"]:
+                raise ApiError("Equipamento extra não encontrado ou inativo.", 409)
+            cur.execute(
+                "SELECT COALESCE(SUM(le.quantidade),0) AS reservado "
+                "FROM locacao_extra le JOIN locacao l ON l.id_locacao=le.id_locacao "
+                "WHERE le.id_extra=%s AND l.status_locacao IN (%s,%s,%s,%s) "
+                "AND l.data_hora_inicio < %s AND l.data_hora_devolucao_prevista > %s",
+                (extra_id, *ATIVOS, fim, inicio),
+            )
+            reservado = int(cur.fetchone()["reservado"] or 0)
+            disponivel = int(extra["quantidade_total"]) - reservado
+            if quantidade > disponivel:
+                raise ApiError(
+                    f"O extra '{extra['nome']}' tem apenas {disponivel} unidade(s) disponível(is) para o período.",
+                    409,
+                )
+            valor_diaria_extra = money(
+                extra["valor_diaria"], "valor_diaria_extra", minimum=Decimal("0")
+            )
+            valor_total_extra = money(
+                valor_diaria_extra * quantidade * dias,
+                "valor_total_extra",
+            )
+            extras_total += valor_total_extra
+            extras_calculados.append(
+                (extra_id, quantidade, valor_diaria_extra, valor_total_extra)
+            )
+        total = money(diaria * dias + extras_total, "valor_base_locacao")
         code = "LOC-" + secrets.token_hex(12).upper()
         cur.execute(
             """INSERT INTO locacao (codigo_contrato,id_cliente,id_motocicleta,
@@ -227,6 +274,19 @@ def create(data):
             ),
         )
         locacao_id = cur.lastrowid
+        for extra_id, quantidade, valor_diaria_extra, valor_total_extra in extras_calculados:
+            cur.execute(
+                "INSERT INTO locacao_extra "
+                "(id_locacao,id_extra,quantidade,valor_diaria,valor_total) "
+                "VALUES (%s,%s,%s,%s,%s)",
+                (
+                    locacao_id,
+                    extra_id,
+                    quantidade,
+                    valor_diaria_extra,
+                    valor_total_extra,
+                ),
+            )
         sync_moto(cur, moto["id_motocicleta"])
         audit(cur, "RESERVAR", "locacao", locacao_id)
         cur.execute(f"SELECT {COLUNAS} FROM locacao WHERE id_locacao=%s", (locacao_id,))

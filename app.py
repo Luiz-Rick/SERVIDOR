@@ -21,6 +21,7 @@ from routes.fotos_cadastro import aut_fotos_bp
 from routes.clientes import clientes_bp
 from routes.contratos import contratos_bp
 from routes.devolucao import devolucao_bp
+from routes.extras import extras_bp
 from routes.funcionarios import funcionarios_bp
 from routes.jwt_auth import JWTConfiguracaoError
 from routes.locacoes import locacoes_bp
@@ -155,6 +156,7 @@ app.register_blueprint(locacoes_bp)
 app.register_blueprint(pagamentos_bp)
 app.register_blueprint(pagamentos_mp_bp)
 app.register_blueprint(devolucao_bp)
+app.register_blueprint(extras_bp)
 app.register_blueprint(sinistros_bp)
 app.register_blueprint(manutencao_bp)
 

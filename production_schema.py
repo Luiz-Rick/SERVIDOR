@@ -12,6 +12,7 @@ REQUIRED_VERSIONS = (
     "002_contratos_assinados",
     "003_motivo_rejeicao",
     "004_pagamentos_financeiro",
+    "005_extras_locacao",
 )
 CUSTOMER_STATES = ("PENDENTE", "APROVADO", "REJEITADO", "ATIVO", "INATIVO", "BLOQUEADO")
 BRIDGE_COLUMNS = (
@@ -182,6 +183,13 @@ def required_columns():
             },
             "sessao_revogada": {"jti", "expira_em"},
             "limite_requisicao": {"chave", "janela", "tentativas"},
+            "equipamento_extra": {
+                "id_extra", "codigo", "nome", "descricao", "valor_diaria",
+                "quantidade_total", "ativo", "criado_em", "atualizado_em",
+            },
+            "locacao_extra": {
+                "id_locacao", "id_extra", "quantidade", "valor_diaria", "valor_total",
+            },
             "schema_migration": {"version", "checksum", "applied_at"},
         }
     )

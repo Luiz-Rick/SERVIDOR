@@ -142,6 +142,7 @@ def migrate(connection, initialize=False):
                 "002_contratos_assinados",
                 "003_motivo_rejeicao",
                 "004_pagamentos_financeiro",
+                "005_extras_locacao",
             ):
                 extra_script = (BASE / "migrations" / f"{version}.sql").read_text(
                     encoding="utf-8"
