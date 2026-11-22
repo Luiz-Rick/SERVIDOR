@@ -363,6 +363,21 @@ def dashboard():
               ORDER BY c.nome_cliente ASC,l.data_hora_devolucao_prevista ASC
               LIMIT 100"""
         )
+        vendas = fetch_all(
+            """SELECT p.id_pagamento,p.id_locacao,p.valor,p.forma_pagamento,
+                      p.status,p.confirmado_em AS data_venda,
+                      l.codigo_contrato,c.nome_cliente AS cliente,
+                      CONCAT(m.marca,' ',m.modelo) AS motocicleta,
+                      p.descricao
+               FROM pagamento p
+               JOIN locacao l ON l.id_locacao=p.id_locacao
+               JOIN cliente c ON c.id_cliente=l.id_cliente
+               JOIN motocicleta m ON m.id_motocicleta=l.id_motocicleta
+              WHERE p.status='CONFIRMADO'
+                AND p.confirmado_em >= DATE_FORMAT(CURRENT_DATE, '%%Y-%%m-01')
+              ORDER BY p.confirmado_em DESC
+              LIMIT 100"""
+        )
         return jsonify(
             {
                 "vendas_mes": metricas["vendas_mes"] or 0,
@@ -370,6 +385,7 @@ def dashboard():
                 "motos_cadastradas": motos["total"] or 0,
                 "vendedores": vendedores,
                 "proximas_devolucoes": proximas_devolucoes,
+                "vendas": vendas,
             }
         )
     except Exception:
