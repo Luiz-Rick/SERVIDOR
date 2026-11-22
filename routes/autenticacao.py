@@ -456,6 +456,23 @@ def perfil_autenticado():
     return jsonify(result)
 
 
+@aut_bp.patch("/funcionario/perfil")
+@jwt_obrigatorio
+def atualizar_perfil_funcionario():
+    if g.identidade_jwt["tipo_usuario"] != "funcionario":
+        raise ApiError("Perfil disponível apenas para funcionários.", 403)
+    data = body()
+    nome = text(data.get("nome"), "nome", 150)
+    with transaction() as cur:
+        cur.execute(
+            "UPDATE funcionario SET nome_funcionario=%s WHERE id_funcionario=%s",
+            (nome, g.identidade_jwt["id"]),
+        )
+        if cur.rowcount != 1:
+            raise ApiError("Funcionário não encontrado.", 404)
+    return jsonify(message="Nome atualizado", nome=nome)
+
+
 @aut_bp.get("/sessoes")
 @jwt_obrigatorio
 def sessoes_ativas():
