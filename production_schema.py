@@ -11,6 +11,7 @@ REQUIRED_VERSIONS = (
     "001_operacional",
     "002_contratos_assinados",
     "003_motivo_rejeicao",
+    "004_pagamentos_financeiro",
 )
 CUSTOMER_STATES = ("PENDENTE", "APROVADO", "REJEITADO", "ATIVO", "INATIVO", "BLOQUEADO")
 BRIDGE_COLUMNS = (
@@ -149,6 +150,13 @@ def required_columns():
                 "descricao",
                 "criado_em",
                 "confirmado_em",
+                "ambiente",
+                "status_externo",
+                "valor_aprovado",
+                "moeda",
+                "taxa",
+                "data_criacao",
+                "data_atualizacao",
             },
             "sinistro": {
                 "id_sinistro",

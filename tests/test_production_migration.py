@@ -15,7 +15,13 @@ from werkzeug.security import generate_password_hash
 
 from config import get_db_config
 from migrate import migrate, statements
-from production_schema import CUSTOMER_STATES, columns, migration_plan, validate_ready
+from production_schema import (
+    CUSTOMER_STATES,
+    REQUIRED_VERSIONS,
+    columns,
+    migration_plan,
+    validate_ready,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 LEGACY_TABLES = (
@@ -252,7 +258,7 @@ class ProductionMigrationTests(unittest.TestCase):
             self.assertIn(
                 "cliente.data_analise", plan["colunas_ausentes_em_tabelas_existentes"]
             )
-            self.assertEqual(len(plan["versoes_pendentes"]), 3)
+            self.assertEqual(len(plan["versoes_pendentes"]), len(REQUIRED_VERSIONS))
             self.assertEqual(len(plan["triggers_a_remover"]), 2)
             self.assertNotEqual(self.cli("--check", schema).returncode, 0)
             with connection.cursor() as cursor:

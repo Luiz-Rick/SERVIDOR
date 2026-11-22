@@ -680,7 +680,7 @@ class MySQLIntegrationTests(unittest.TestCase):
             "nome": "Novo Funcionario",
             "cpf": "52998224725",
             "email": self.tag + "@staff.test",
-            "senha": "SenhaTeste123",
+            "senha": "F0rt3!Equipe2026",
         }
         id = self.call("post", "/funcionarios", data, status=201)["id_funcionario"]
         self.assertNotIn("senha_hash", self.call("get", f"/funcionarios/{id}"))
@@ -806,7 +806,7 @@ class MySQLIntegrationTests(unittest.TestCase):
         self.call(
             "post",
             "/auth/recuperacao/confirmar",
-            {"email": address, "token": code, "nova_senha": "SenhaNova456"},
+            {"email": address, "token": code, "nova_senha": "R3def!nirSenha2026"},
             status=400,
         )
 
