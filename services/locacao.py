@@ -160,7 +160,13 @@ def create(data):
                 "A validade da CNH precisa cobrir todo o período até a devolução.",
                 409,
             )
-        if "A" not in (cliente["cnh_categoria"] or ""):
+        categoria_cnh = (cliente["cnh_categoria"] or "").strip().upper()
+        if not categoria_cnh:
+            raise ApiError(
+                "A categoria da sua CNH ainda não foi cadastrada. Solicite a atualização do cadastro.",
+                409,
+            )
+        if "A" not in categoria_cnh:
             raise ApiError(
                 "A categoria da CNH precisa ser compatível com a motocicleta (categoria A).",
                 409,

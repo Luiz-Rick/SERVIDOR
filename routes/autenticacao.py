@@ -435,14 +435,19 @@ def perfil_autenticado():
         raise ApiError("Perfil de condutor disponível apenas para clientes.", 403)
     row = fetch_one(
         """SELECT id_cliente AS id,nome_cliente AS nome,cpf,cnh_numero AS cnh,
-       telefone,email,cidade,cep,logradouro,numero_endereco AS numero,complemento,uf
+       cnh_categoria,cnh_validade,telefone,email,cidade,cep,logradouro,
+       numero_endereco AS numero,complemento,uf
        FROM cliente WHERE id_cliente=%s AND status_cliente IN ('ATIVO','APROVADO')""",
         (g.identidade_jwt["id"],),
     )
     if not row:
         raise ApiError("Cliente não encontrado.", 404)
     result = {
-        k: row[k] for k in ("id", "nome", "cpf", "cnh", "telefone", "email", "cidade")
+        k: row[k]
+        for k in (
+            "id", "nome", "cpf", "cnh", "cnh_categoria", "cnh_validade",
+            "telefone", "email", "cidade",
+        )
     }
     result["endereco"] = {
         k: row[k] or ""
