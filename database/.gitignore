@@ -1,0 +1,9 @@
+*.dump
+*.bak
+fixtures/legacy_seed.sql
+# Instalação local contém contas de demonstração; manter fora de publicação.
+LOCAJA_BANCO_NOVO.sql
+*.log
+.env
+.env.*
+!.env.example

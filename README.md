@@ -67,10 +67,10 @@ Anúncios e unidades históricas preservam seus dados; id_modelo inicia NULL e
 precisa de associação conferida por administrador. O backend não adivinha
 modelos por nomes parecidos. Categoria de CNH histórica também exige revisão.
 
-O banco de dados é mantido isoladamente no repositório
-`https://github.com/Luiz-Rick/database.git` e não faz parte do pacote do backend.
-Migrações SQL devem ser preparadas e aplicadas somente por uma operação
-intencional, fora do deploy normal da aplicação.
+O esquema e as migrações SQL versionados ficam em `database/`, junto do backend.
+Eles não incluem credenciais, backups, seeds históricos ou dados da Railway.
+Migrações devem ser preparadas e aplicadas somente por uma operação intencional,
+fora do deploy normal da aplicação.
 
 ## Execução
 

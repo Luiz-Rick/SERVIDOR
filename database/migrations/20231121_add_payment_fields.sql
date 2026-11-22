@@ -1,0 +1,10 @@
+-- Migration to add payment fields for Mercado Pago integration
+ALTER TABLE pagamento
+  ADD COLUMN ambiente VARCHAR(10) NOT NULL DEFAULT 'test',
+  ADD COLUMN status_externo VARCHAR(20) NULL,
+  ADD COLUMN valor_aprovado DECIMAL(12,2) NULL,
+  ADD COLUMN moeda VARCHAR(3) NULL,
+  ADD COLUMN codigo_transacao VARCHAR(150) NULL,
+  ADD COLUMN taxa DECIMAL(10,2) NULL,
+  ADD COLUMN data_criacao TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  ADD COLUMN data_atualizacao TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP;

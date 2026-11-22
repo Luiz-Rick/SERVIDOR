@@ -154,7 +154,21 @@ def migrate(connection, initialize=False):
                 if previous and previous["checksum"] != extra_checksum:
                     raise RuntimeError(f"Checksum divergente na migração {version}.")
                 if not previous:
-                    if version == "004_pagamentos_financeiro":
+                    if version == "003_motivo_rejeicao":
+                        # MySQL 8 não aceita ADD COLUMN IF NOT EXISTS. O SQL
+                        # histórico permanece com o checksum original, e a
+                        # aplicação condicional fica no migrador reentrante.
+                        cur.execute(
+                            "SELECT 1 FROM information_schema.COLUMNS "
+                            "WHERE TABLE_SCHEMA=DATABASE() "
+                            "AND TABLE_NAME='cliente' AND COLUMN_NAME='motivo_rejeicao'"
+                        )
+                        if not cur.fetchone():
+                            cur.execute(
+                                "ALTER TABLE cliente ADD COLUMN `motivo_rejeicao` "
+                                "VARCHAR(500) NULL AFTER id_funcionario_analise"
+                            )
+                    elif version == "004_pagamentos_financeiro":
                         additions = [
                             ("ambiente", "VARCHAR(10) NOT NULL DEFAULT 'test'"),
                             ("status_externo", "VARCHAR(20) NULL"),
@@ -183,7 +197,8 @@ def migrate(connection, initialize=False):
                                     f"ALTER TABLE pagamento "
                                     f"ADD COLUMN `{name}` {definition}"
                                 )
-                    statements(cur, extra_script)
+                    if version not in {"003_motivo_rejeicao", "004_pagamentos_financeiro"}:
+                        statements(cur, extra_script)
                     cur.execute(
                         "INSERT INTO schema_migration (version,checksum) VALUES (%s,%s)",
                         (version, extra_checksum),

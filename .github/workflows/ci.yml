@@ -20,20 +20,6 @@ jobs:
           --health-interval=10s --health-timeout=5s --health-retries=10
     steps:
       - uses: actions/checkout@v4
-      - name: Verificar acesso ao repositório do banco
-        env:
-          DATABASE_REPO_TOKEN: ${{ secrets.DATABASE_REPO_TOKEN }}
-        run: |
-          if [ -z "$DATABASE_REPO_TOKEN" ]; then
-            echo "::error::Configure o secret DATABASE_REPO_TOKEN com acesso de leitura a Luiz-Rick/database."
-            exit 1
-          fi
-      - name: Checkout schema and migrations isolados
-        uses: actions/checkout@v4
-        with:
-          repository: Luiz-Rick/database
-          path: database
-          token: ${{ secrets.DATABASE_REPO_TOKEN }}
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
