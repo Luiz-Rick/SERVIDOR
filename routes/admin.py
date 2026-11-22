@@ -1,5 +1,6 @@
 import os
 from datetime import timedelta
+from decimal import Decimal
 from functools import wraps
 from pathlib import Path
 
@@ -84,7 +85,60 @@ def frota_criar():
                     raise ApiError('Modelo inativo.', 409)
                 model_id = model['id_modelo']
             else:
-                cur.execute('INSERT INTO modelo_motocicleta (marca,modelo,categoria,cilindrada,ano_modelo,valor_diaria) VALUES (%s,%s,%s,%s,%s,%s)', (marca, modelo, anuncio['categoria'], anuncio['cilindrada'], anuncio['ano_fabricacao'], anuncio['preco_dia']))
+                cur.execute(
+                    "SELECT COLUMN_NAME,COLUMN_TYPE FROM information_schema.COLUMNS "
+                    "WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='modelo_motocicleta'"
+                )
+                buscar_colunas = getattr(cur, "fetchall", None)
+                colunas_modelo = (
+                    {
+                        row["COLUMN_NAME"]: row["COLUMN_TYPE"]
+                        for row in buscar_colunas()
+                    }
+                    if callable(buscar_colunas)
+                    else {
+                        "marca": "varchar",
+                        "modelo": "varchar",
+                        "categoria": "varchar",
+                        "cilindrada": "varchar",
+                        "ano_modelo": "int",
+                        "valor_diaria": "decimal",
+                    }
+                )
+                cilindrada = str(anuncio["cilindrada"] or "").strip()
+                if "int" in colunas_modelo.get("cilindrada", "").lower():
+                    numero_cilindrada = "".join(
+                        caractere for caractere in cilindrada if caractere.isdigit()
+                    )
+                    if not numero_cilindrada or int(numero_cilindrada) <= 0:
+                        raise ApiError(
+                            "A cilindrada do anúncio precisa conter um número maior que zero.",
+                            409,
+                        )
+                    cilindrada = int(numero_cilindrada)
+                preco_diaria = Decimal(str(anuncio["preco_dia"]))
+                campos_modelo = {
+                    "marca": marca,
+                    "modelo": modelo,
+                    "categoria": anuncio["categoria"],
+                    "cilindrada": cilindrada,
+                    "ano_modelo": anuncio["ano_fabricacao"],
+                    "valor_diaria": preco_diaria,
+                    "valor_semanal": preco_diaria * 7,
+                    "valor_mensal": preco_diaria * 30,
+                    "descricao": anuncio.get("descricao"),
+                }
+                campos_modelo = {
+                    campo: valor
+                    for campo, valor in campos_modelo.items()
+                    if campo in colunas_modelo
+                }
+                colunas = ",".join(campos_modelo)
+                marcadores = ",".join(["%s"] * len(campos_modelo))
+                cur.execute(
+                    f"INSERT INTO modelo_motocicleta ({colunas}) VALUES ({marcadores})",
+                    tuple(campos_modelo.values()),
+                )
                 model_id = cur.lastrowid
             cur.execute('UPDATE anuncio_moto SET id_modelo=%s WHERE id_anuncio=%s', (model_id, anuncio_id))
         cur.execute('INSERT INTO motocicleta (id_modelo,placa,chassi,renavam,marca,modelo,ano_fabricacao,cor,valor_diaria_padrao,valor_franquia_padrao) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)', (model_id, placa, chassi, renavam, marca, modelo, ano, cor, anuncio['preco_dia'], franquia))
