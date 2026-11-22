@@ -354,12 +354,22 @@ def dashboard():
             ORDER BY nome_funcionario
             """
         )
+        proximas_devolucoes = fetch_all(
+            """SELECT c.nome_cliente,l.codigo_contrato,l.status_locacao,
+                      l.data_hora_devolucao_prevista
+               FROM locacao l JOIN cliente c ON c.id_cliente=l.id_cliente
+              WHERE l.status_locacao IN ('RESERVA_CONFIRMADA','EM_ANDAMENTO')
+                AND l.data_hora_devolucao_prevista >= UTC_TIMESTAMP()
+              ORDER BY c.nome_cliente ASC,l.data_hora_devolucao_prevista ASC
+              LIMIT 100"""
+        )
         return jsonify(
             {
                 "vendas_mes": metricas["vendas_mes"] or 0,
                 "receita_mes": float(metricas["receita_mes"] or 0),
                 "motos_cadastradas": motos["total"] or 0,
                 "vendedores": vendedores,
+                "proximas_devolucoes": proximas_devolucoes,
             }
         )
     except Exception:

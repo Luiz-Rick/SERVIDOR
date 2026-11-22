@@ -6,7 +6,7 @@ from decimal import Decimal
 import mercadopago
 from flask import Blueprint, g, jsonify, request, url_for
 
-from api import ApiError, body, integer, money
+from api import ApiError, body, integer, money, utcnow
 from database import transaction
 from routes.jwt_auth import jwt_obrigatorio
 from services.locacao import get_locked
@@ -301,6 +301,59 @@ def consultar_status(id):
         status=_normalizar_status(pagamento),
         preference_id=pagamento.get("preferencia_id"),
     ), 200
+
+
+@pagamentos_mp_bp.post("/locacoes/<int:id_locacao>/reembolso")
+@jwt_obrigatorio
+def solicitar_reembolso(id_locacao):
+    """Solicita estorno de uma locação paga ainda dentro do prazo."""
+    with transaction() as cur:
+        cur.execute(
+            """SELECT p.*,l.id_cliente,l.status_locacao,
+                      l.data_hora_devolucao_prevista
+               FROM pagamento p JOIN locacao l ON l.id_locacao=p.id_locacao
+              WHERE p.id_locacao=%s AND p.status='CONFIRMADO'
+              ORDER BY p.id_pagamento DESC LIMIT 1 FOR UPDATE""",
+            (id_locacao,),
+        )
+        pagamento = cur.fetchone()
+        if not pagamento:
+            raise ApiError("Não há pagamento confirmado para reembolsar.", 404)
+        if (
+            g.identidade_jwt["tipo_usuario"] == "cliente"
+            and pagamento["id_cliente"] != g.identidade_jwt["id"]
+        ):
+            raise ApiError("Pagamento não encontrado.", 404)
+        if pagamento["status_locacao"] in ("CANCELADA", "FINALIZADA"):
+            raise ApiError("Esta locação já foi encerrada.", 409)
+        if utcnow() >= pagamento["data_hora_devolucao_prevista"]:
+            raise ApiError("O prazo para solicitar reembolso terminou.", 409)
+        transacao = pagamento.get("codigo_transacao")
+        if not transacao:
+            raise ApiError("O pagamento não possui transação externa.", 409)
+
+    try:
+        resposta = _mp_sdk().payment().refund(transacao)
+    except Exception as error:
+        raise ApiError("Não foi possível solicitar o reembolso ao Mercado Pago.", 502) from error
+    if resposta.get("status") not in (200, 201):
+        raise ApiError("O Mercado Pago não aprovou o reembolso.", 502)
+
+    with transaction() as cur:
+        cur.execute(
+            """UPDATE pagamento SET status='ESTORNADO',status_externo='refunded',
+               data_atualizacao=CURRENT_TIMESTAMP WHERE id_pagamento=%s
+               AND status='CONFIRMADO'""",
+            (pagamento["id_pagamento"],),
+        )
+        if cur.rowcount != 1:
+            raise ApiError("O pagamento já foi atualizado.", 409)
+        if pagamento["status_locacao"] == "RESERVA_CONFIRMADA":
+            cur.execute(
+                "UPDATE locacao SET status_locacao='CANCELADA' WHERE id_locacao=%s",
+                (id_locacao,),
+            )
+    return jsonify(message="Reembolso solicitado", status="ESTORNADO"), 200
 
 
 @pagamentos_mp_bp.post("/webhook")
