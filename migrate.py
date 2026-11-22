@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import json
+import re
 from pathlib import Path
 
 import pymysql
@@ -18,6 +19,154 @@ def statements(cursor, script):
     for statement in sqlparse.split(script):
         if statement.strip():
             cursor.execute(statement)
+
+
+def _column_exists(cursor, table, column):
+    cursor.execute(
+        "SELECT 1 FROM information_schema.COLUMNS "
+        "WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=%s AND COLUMN_NAME=%s",
+        (table, column),
+    )
+    return cursor.fetchone() is not None
+
+
+def _index_exists(cursor, table, columns):
+    cursor.execute(
+        "SELECT INDEX_NAME,NON_UNIQUE,GROUP_CONCAT(COLUMN_NAME ORDER BY SEQ_IN_INDEX) AS columns_list "
+        "FROM information_schema.STATISTICS "
+        "WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=%s "
+        "GROUP BY INDEX_NAME,NON_UNIQUE",
+        (table,),
+    )
+    expected = ",".join(columns)
+    return any(
+        not row["NON_UNIQUE"] and row["columns_list"] == expected
+        for row in cursor.fetchall()
+    )
+
+
+def repair_checkout_schema(cursor):
+    """Completa o pagamento legado sem armazenar dados sensiveis de cartao."""
+    if not _column_exists(cursor, "pagamento", "chave_idempotencia"):
+        cursor.execute(
+            "ALTER TABLE pagamento ADD COLUMN chave_idempotencia VARCHAR(80) NULL"
+        )
+    cursor.execute(
+        "UPDATE pagamento SET chave_idempotencia=CONCAT('legacy-',id_pagamento) "
+        "WHERE chave_idempotencia IS NULL OR chave_idempotencia=''"
+    )
+    cursor.execute(
+        "SELECT 1 FROM pagamento GROUP BY id_locacao,chave_idempotencia "
+        "HAVING COUNT(*)>1 LIMIT 1"
+    )
+    if cursor.fetchone():
+        raise RuntimeError(
+            "Pagamentos legados possuem chaves de idempotencia duplicadas."
+        )
+    cursor.execute(
+        "ALTER TABLE pagamento MODIFY COLUMN chave_idempotencia VARCHAR(80) NOT NULL"
+    )
+
+    if not _column_exists(cursor, "pagamento", "confirmado_em"):
+        cursor.execute("ALTER TABLE pagamento ADD COLUMN confirmado_em DATETIME NULL")
+    if not _column_exists(cursor, "pagamento", "criado_em"):
+        cursor.execute("ALTER TABLE pagamento ADD COLUMN criado_em DATETIME NULL")
+    payment_origin = (
+        "data_hora"
+        if _column_exists(cursor, "pagamento", "data_hora")
+        else "CURRENT_TIMESTAMP"
+    )
+    cursor.execute(
+        f"UPDATE pagamento SET criado_em=COALESCE(criado_em,{payment_origin})"
+    )
+    cursor.execute(
+        "ALTER TABLE pagamento MODIFY COLUMN criado_em DATETIME NOT NULL "
+        "DEFAULT CURRENT_TIMESTAMP"
+    )
+
+    if not _column_exists(cursor, "sinistro", "criado_em"):
+        cursor.execute("ALTER TABLE sinistro ADD COLUMN criado_em DATETIME NULL")
+    incident_origin = (
+        "data_hora"
+        if _column_exists(cursor, "sinistro", "data_hora")
+        else "CURRENT_TIMESTAMP"
+    )
+    cursor.execute(
+        f"UPDATE sinistro SET criado_em=COALESCE(criado_em,{incident_origin})"
+    )
+    cursor.execute(
+        "ALTER TABLE sinistro MODIFY COLUMN criado_em DATETIME NOT NULL "
+        "DEFAULT CURRENT_TIMESTAMP"
+    )
+
+    cursor.execute(
+        "SELECT COLUMN_TYPE FROM information_schema.COLUMNS "
+        "WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='pagamento' AND COLUMN_NAME='status'"
+    )
+    status_column = cursor.fetchone()
+    if not status_column:
+        raise RuntimeError("Coluna pagamento.status ausente.")
+    known_statuses = {
+        "PENDENTE",
+        "PROCESSANDO",
+        "APROVADO",
+        "RECUSADO",
+        "CONFIRMADO",
+        "CANCELADO",
+        "ESTORNADO",
+    }
+    configured_statuses = set(
+        re.findall(r"'([^']+)'", status_column["COLUMN_TYPE"])
+    )
+    if configured_statuses - known_statuses:
+        raise RuntimeError("Estados de pagamento legados nao reconhecidos.")
+    cursor.execute(
+        "ALTER TABLE pagamento MODIFY COLUMN status "
+        "ENUM('PENDENTE','PROCESSANDO','APROVADO','RECUSADO','CONFIRMADO','CANCELADO','ESTORNADO') "
+        "NOT NULL DEFAULT 'PENDENTE'"
+    )
+    cursor.execute("UPDATE pagamento SET status='CONFIRMADO' WHERE status='APROVADO'")
+    cursor.execute("UPDATE pagamento SET status='PENDENTE' WHERE status='PROCESSANDO'")
+    cursor.execute("UPDATE pagamento SET status='CANCELADO' WHERE status='RECUSADO'")
+    cursor.execute(
+        "ALTER TABLE pagamento MODIFY COLUMN status "
+        "ENUM('PENDENTE','CONFIRMADO','CANCELADO','ESTORNADO') "
+        "NOT NULL DEFAULT 'PENDENTE'"
+    )
+    cursor.execute(
+        "ALTER TABLE pagamento MODIFY COLUMN codigo_transacao VARCHAR(150) NULL"
+    )
+
+    if not _index_exists(
+        cursor, "pagamento", ("id_locacao", "chave_idempotencia")
+    ):
+        cursor.execute(
+            "CREATE UNIQUE INDEX uk_pagamento_idempotencia "
+            "ON pagamento (id_locacao,chave_idempotencia)"
+        )
+    cursor.execute(
+        "SELECT 1 FROM pagamento WHERE codigo_transacao IS NOT NULL "
+        "GROUP BY codigo_transacao HAVING COUNT(*)>1 LIMIT 1"
+    )
+    if cursor.fetchone():
+        raise RuntimeError("Pagamentos possuem codigos de transacao duplicados.")
+    if not _index_exists(cursor, "pagamento", ("codigo_transacao",)):
+        cursor.execute(
+            "CREATE UNIQUE INDEX uk_pagamento_transacao "
+            "ON pagamento (codigo_transacao)"
+        )
+
+
+def add_payment_preference_id(cursor):
+    if not _column_exists(cursor, "pagamento", "preferencia_id"):
+        cursor.execute(
+            "ALTER TABLE pagamento ADD COLUMN preferencia_id VARCHAR(150) NULL"
+        )
+    if not _index_exists(cursor, "pagamento", ("preferencia_id",)):
+        cursor.execute(
+            "CREATE UNIQUE INDEX uk_pagamento_preferencia "
+            "ON pagamento (preferencia_id)"
+        )
 
 
 def migrate(connection, initialize=False):
@@ -143,6 +292,8 @@ def migrate(connection, initialize=False):
                 "003_motivo_rejeicao",
                 "004_pagamentos_financeiro",
                 "005_extras_locacao",
+                "006_reparo_pagamentos_checkout",
+                "007_preferencia_pagamento",
             ):
                 extra_script = (BASE / "migrations" / f"{version}.sql").read_text(
                     encoding="utf-8"
@@ -198,7 +349,16 @@ def migrate(connection, initialize=False):
                                     f"ALTER TABLE pagamento "
                                     f"ADD COLUMN `{name}` {definition}"
                                 )
-                    if version not in {"003_motivo_rejeicao", "004_pagamentos_financeiro"}:
+                    elif version == "006_reparo_pagamentos_checkout":
+                        repair_checkout_schema(cur)
+                    elif version == "007_preferencia_pagamento":
+                        add_payment_preference_id(cur)
+                    if version not in {
+                        "003_motivo_rejeicao",
+                        "004_pagamentos_financeiro",
+                        "006_reparo_pagamentos_checkout",
+                        "007_preferencia_pagamento",
+                    }:
                         statements(cur, extra_script)
                     cur.execute(
                         "INSERT INTO schema_migration (version,checksum) VALUES (%s,%s)",

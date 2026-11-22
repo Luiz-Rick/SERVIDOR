@@ -13,6 +13,8 @@ REQUIRED_VERSIONS = (
     "003_motivo_rejeicao",
     "004_pagamentos_financeiro",
     "005_extras_locacao",
+    "006_reparo_pagamentos_checkout",
+    "007_preferencia_pagamento",
 )
 CUSTOMER_STATES = ("PENDENTE", "APROVADO", "REJEITADO", "ATIVO", "INATIVO", "BLOQUEADO")
 BRIDGE_COLUMNS = (
@@ -158,6 +160,7 @@ def required_columns():
                 "taxa",
                 "data_criacao",
                 "data_atualizacao",
+                "preferencia_id",
             },
             "sinistro": {
                 "id_sinistro",

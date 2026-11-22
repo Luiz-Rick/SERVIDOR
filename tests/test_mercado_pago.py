@@ -4,6 +4,7 @@ from unittest.mock import patch
 
 from api import ApiError
 from routes.pagamentos_mercado import (
+    _forma_pagamento_interna,
     _status_interno,
     _validar_configuracao_checkout,
 )
@@ -30,4 +31,13 @@ class MercadoPagoConfigTests(unittest.TestCase):
         self.assertEqual(_status_interno("in_process"), "PENDENTE")
         self.assertEqual(_status_interno("rejected"), "CANCELADO")
         self.assertIsNone(_status_interno("novo_status"))
+
+    def test_mapeia_forma_real_informada_pelo_provedor(self):
+        self.assertEqual(
+            _forma_pagamento_interna({"payment_type_id": "credit_card"}),
+            "CARTAO_CREDITO",
+        )
+        self.assertEqual(
+            _forma_pagamento_interna({"payment_method_id": "pix"}), "PIX"
+        )
 

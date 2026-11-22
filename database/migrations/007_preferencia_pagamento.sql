@@ -1,0 +1,2 @@
+-- Separa a preferencia do Checkout Pro do identificador da transacao paga.
+-- migrate.py adiciona a coluna e o indice de forma reexecutavel.

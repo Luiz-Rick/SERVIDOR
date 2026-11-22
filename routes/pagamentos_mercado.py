@@ -119,6 +119,27 @@ def _normalizar_status(pagamento):
     return normalizado
 
 
+def _forma_pagamento_interna(provider):
+    method = str(provider.get("payment_method_id") or "").lower()
+    payment_type = str(provider.get("payment_type_id") or "").lower()
+    if method == "pix":
+        return "PIX"
+    if payment_type in ("credit_card", "debit_card", "prepaid_card"):
+        return "CARTAO_CREDITO"
+    if payment_type in ("ticket", "atm"):
+        return "BOLETO"
+    return None
+
+
+def _cancelar_checkout_incompleto(pagamento_id):
+    with transaction() as cur:
+        cur.execute(
+            "UPDATE pagamento SET status='CANCELADO' "
+            "WHERE id_pagamento=%s AND status='PENDENTE' AND preferencia_id IS NULL",
+            (pagamento_id,),
+        )
+
+
 @pagamentos_mp_bp.post("/checkout")
 @jwt_obrigatorio
 def criar_preferencia():
@@ -132,6 +153,8 @@ def criar_preferencia():
         raise ApiError("Idempotency-Key obrigatorio.", 400)
     chave = chave.strip()
 
+    preference_id = None
+
     with transaction() as cur:
         contrato, _ = get_locked(cur, id_locacao)
         if contrato["status_locacao"] in ("CANCELADA", "FINALIZADA"):
@@ -144,45 +167,54 @@ def criar_preferencia():
         previa = cur.fetchone()
         if previa:
             if previa["status"] == "CONFIRMADO":
-                return jsonify(
-                    id_pagamento=previa["id_pagamento"],
-                    preference_id=previa.get("codigo_transacao"),
-                    status="approved",
-                ), 200
+                raise ApiError("Locacao ja possui pagamento confirmado.", 409)
+            if previa["status"] != "PENDENTE":
+                raise ApiError("Tentativa de pagamento encerrada.", 409)
+            pagamento_id = previa["id_pagamento"]
+            saldo = Decimal(str(previa["valor"]))
+            preference_id = previa.get("preferencia_id")
+        else:
+            cur.execute(
+                """SELECT COALESCE(SUM(CASE WHEN status IN ('PENDENTE','CONFIRMADO')
+                   THEN valor ELSE 0 END),0) AS total
+                   FROM pagamento WHERE id_locacao=%s""",
+                (id_locacao,),
+            )
+            total = cur.fetchone()["total"]
+            saldo = Decimal(str(contrato["valor_total_final"])) - Decimal(str(total))
+            if saldo <= 0:
+                raise ApiError("Locacao ja quitada.", 409)
+
+            cur.execute(
+                """INSERT INTO pagamento
+                   (id_locacao,valor,forma_pagamento,chave_idempotencia,descricao,
+                    ambiente,status,moeda)
+                   VALUES (%s,%s,%s,%s,%s,%s,%s,%s)""",
+                (
+                    id_locacao,
+                    saldo,
+                    "CARTAO_CREDITO",
+                    chave,
+                    f"Pagamento da locacao #{id_locacao}",
+                    os.getenv("MERCADOPAGO_ENVIRONMENT", "test"),
+                    "PENDENTE",
+                    "BRL",
+                ),
+            )
+            pagamento_id = cur.lastrowid
+
+    if preference_id:
+        previous_response = _mp_sdk().preference().get(preference_id)
+        previous_checkout = previous_response.get("response", {})
+        if previous_response.get("status") == 200 and previous_checkout.get(
+            "init_point"
+        ):
             return jsonify(
-                id_pagamento=previa["id_pagamento"],
-                preference_id=previa.get("codigo_transacao"),
-                status=_normalizar_status(previa),
+                id_pagamento=pagamento_id,
+                init_point=previous_checkout["init_point"],
+                preference_id=preference_id,
+                status="pending",
             ), 200
-
-        cur.execute(
-            """SELECT COALESCE(SUM(CASE WHEN status IN ('PENDENTE','CONFIRMADO')
-               THEN valor ELSE 0 END),0) AS total
-               FROM pagamento WHERE id_locacao=%s""",
-            (id_locacao,),
-        )
-        total = cur.fetchone()["total"]
-        saldo = Decimal(str(contrato["valor_total_final"])) - Decimal(str(total))
-        if saldo <= 0:
-            raise ApiError("Locacao ja quitada.", 409)
-
-        cur.execute(
-            """INSERT INTO pagamento
-               (id_locacao,valor,forma_pagamento,chave_idempotencia,descricao,
-                ambiente,status,moeda)
-               VALUES (%s,%s,%s,%s,%s,%s,%s,%s)""",
-            (
-                id_locacao,
-                saldo,
-                "PIX",
-                chave,
-                f"Pagamento da locacao #{id_locacao}",
-                os.getenv("MERCADOPAGO_ENVIRONMENT", "test"),
-                "PENDENTE",
-                "BRL",
-            ),
-        )
-        pagamento_id = cur.lastrowid
 
     preference = {
         "items": [
@@ -209,14 +241,19 @@ def criar_preferencia():
         "notification_url": os.getenv("MERCADOPAGO_NOTIFICATION_URL"),
     }
 
-    response = _mp_sdk().preference().create(preference)
+    try:
+        response = _mp_sdk().preference().create(preference)
+    except Exception as error:
+        _cancelar_checkout_incompleto(pagamento_id)
+        raise ApiError("Falha ao conectar ao Mercado Pago.", 502) from error
     if response.get("status") != 201:
+        _cancelar_checkout_incompleto(pagamento_id)
         raise ApiError("Falha ao criar preferencia no Mercado Pago.", 502)
 
     preference_response = response["response"]
     with transaction() as cur:
         cur.execute(
-            """UPDATE pagamento SET codigo_transacao=%s,
+            """UPDATE pagamento SET preferencia_id=%s,
                data_criacao=CURRENT_TIMESTAMP WHERE id_pagamento=%s""",
             (preference_response["id"], pagamento_id),
         )
@@ -248,21 +285,10 @@ def consultar_status(id):
         ):
             raise ApiError("Pagamento nao encontrado.", 404)
 
-    if os.getenv("MERCADOPAGO_ACCESS_TOKEN") and pagamento.get("codigo_transacao"):
-        preference_response = _mp_sdk().preference().get(
-            pagamento["codigo_transacao"]
-        )
-        if preference_response.get("status") == 200:
-            return jsonify(
-                id_pagamento=pagamento["id_pagamento"],
-                status=_normalizar_status(pagamento),
-                preference_id=pagamento["codigo_transacao"],
-            ), 200
-
     return jsonify(
         id_pagamento=pagamento["id_pagamento"],
         status=_normalizar_status(pagamento),
-        preference_id=pagamento["codigo_transacao"],
+        preference_id=pagamento.get("preferencia_id"),
     ), 200
 
 
@@ -289,6 +315,7 @@ def webhook_mercado_pago():
     )
     if provider.get("currency_id") != "BRL":
         raise ApiError("Moeda nao suportada.", 400)
+    forma_pagamento = _forma_pagamento_interna(provider)
 
     with transaction() as cur:
         cur.execute(
@@ -313,6 +340,7 @@ def webhook_mercado_pago():
         cur.execute(
             """UPDATE pagamento SET status=%s,status_externo=%s,
                valor_aprovado=%s,moeda=%s,codigo_transacao=%s,
+               forma_pagamento=COALESCE(%s,forma_pagamento),
                data_atualizacao=CURRENT_TIMESTAMP,
                confirmado_em=CASE WHEN %s='CONFIRMADO'
                    THEN COALESCE(confirmado_em,CURRENT_TIMESTAMP)
@@ -324,6 +352,7 @@ def webhook_mercado_pago():
                 transaction_amount,
                 "BRL",
                 str(provider.get("id")),
+                forma_pagamento,
                 novo_status,
                 pagamento_id,
             ),

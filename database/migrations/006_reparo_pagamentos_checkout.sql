@@ -1,0 +1,5 @@
+-- Compatibilidade do checkout com o esquema legado de producao.
+--
+-- migrate.py aplica esta etapa de modo reexecutavel porque MySQL confirma cada
+-- ALTER TABLE imediatamente. Dados de cartao nao pertencem a estas tabelas:
+-- eles sao coletados e tokenizados no ambiente seguro do Mercado Pago.

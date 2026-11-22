@@ -17,7 +17,8 @@ equipamentos extras.
 
 Se o Workbench não aceitar o comando `SOURCE`, execute primeiro o conteúdo de
 `database/loca_ja.sql` e depois os arquivos de `database/migrations/001`,
-`002` e `005`, seguindo os `ALTER TABLE` do `01_schema.sql`.
+`002` e `005`, seguindo todos os `ALTER TABLE` do `01_schema.sql`, inclusive
+o reparo de compatibilidade do checkout.
 
 ## Usuários de teste
 
