@@ -47,6 +47,22 @@ configuração de produção, contratos de API, migrações e testes de homologa
 O Mercado Pago existente permanece protegido contra confirmação financeira por
 redirecionamento; a confirmação deve vir do webhook validado no backend.
 
+## Atualização posterior — reserva e equipamentos extras
+
+- A ação duplicada do resumo da simulação foi removida. A reserva só é enviada
+  depois da confirmação da simulação, pelo botão “Continuar para reserva”.
+- A validação de CNH agora informa a causa específica: número ausente, validade
+  insuficiente ou categoria incompatível.
+- A migração `005_extras_locacao` criou o catálogo de equipamentos e os itens
+  vinculados à locação. O estoque é bloqueado na mesma transação da reserva e
+  conflitos de quantidade retornam `409`.
+- O administrador gerencia extras em **Painel administrativo → Gerenciar
+  equipamentos extras**. O cliente visualiza somente extras ativos e a
+  quantidade disponível na simulação.
+
+Essa migração deve ser aplicada no banco Railway com `python migrate.py` após o
+deploy do backend. Não use `--init` em banco existente.
+
 Antes de publicar no Railway, faça backup do MySQL, configure as variáveis de
 ambiente sem gravá-las no Git e acompanhe a execução do workflow acionado pelos
 commits acima.
