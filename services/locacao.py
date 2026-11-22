@@ -141,13 +141,18 @@ def create(data):
         cliente = cur.fetchone()
         if not cliente or cliente["status_cliente"] not in ("ATIVO", "APROVADO"):
             raise ApiError("Cliente indisponível.", 409)
-        if (
-            not cliente["cnh_numero"]
-            or not cliente["cnh_validade"]
-            or cliente["cnh_validade"] < fim.date()
-            or "A" not in (cliente["cnh_categoria"] or "")
-        ):
-            raise ApiError("CNH compatível e válida até a devolução é necessária.", 409)
+        if not cliente["cnh_numero"]:
+            raise ApiError("Cadastre o número da CNH antes de solicitar a reserva.", 409)
+        if not cliente["cnh_validade"] or cliente["cnh_validade"] < fim.date():
+            raise ApiError(
+                "A validade da CNH precisa cobrir todo o período até a devolução.",
+                409,
+            )
+        if "A" not in (cliente["cnh_categoria"] or ""):
+            raise ApiError(
+                "A categoria da CNH precisa ser compatível com a motocicleta (categoria A).",
+                409,
+            )
         anuncio = None
         if anuncio_id:
             cur.execute(
