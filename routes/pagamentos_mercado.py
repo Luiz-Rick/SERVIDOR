@@ -175,7 +175,7 @@ def criar_preferencia():
             preference_id = previa.get("preferencia_id")
         else:
             cur.execute(
-                """SELECT COALESCE(SUM(CASE WHEN status IN ('PENDENTE','CONFIRMADO')
+                """SELECT COALESCE(SUM(CASE WHEN status='CONFIRMADO'
                    THEN valor ELSE 0 END),0) AS total
                    FROM pagamento WHERE id_locacao=%s""",
                 (id_locacao,),
@@ -184,6 +184,17 @@ def criar_preferencia():
             saldo = Decimal(str(contrato["valor_total_final"])) - Decimal(str(total))
             if saldo <= 0:
                 raise ApiError("Locacao ja quitada.", 409)
+
+            # Uma tentativa anterior pode ter criado uma preferência, mas não
+            # ter sido aprovada. Ela não pode bloquear uma nova tentativa nem
+            # ser confirmada depois de substituída.
+            cur.execute(
+                """UPDATE pagamento SET status='CANCELADO',
+                   status_externo=COALESCE(status_externo,'cancelled'),
+                   data_atualizacao=CURRENT_TIMESTAMP
+                   WHERE id_locacao=%s AND status='PENDENTE'""",
+                (id_locacao,),
+            )
 
             cur.execute(
                 """INSERT INTO pagamento
@@ -336,6 +347,8 @@ def webhook_mercado_pago():
             return jsonify(message="Evento ja processado"), 200
         if pagamento["status"] == "ESTORNADO" and novo_status != "ESTORNADO":
             raise ApiError("Pagamento estornado nao pode ser regressado.", 409)
+        if pagamento["status"] == "CANCELADO" and novo_status != "CANCELADO":
+            raise ApiError("Pagamento cancelado nao pode ser confirmado.", 409)
 
         cur.execute(
             """UPDATE pagamento SET status=%s,status_externo=%s,
