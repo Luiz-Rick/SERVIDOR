@@ -331,13 +331,14 @@ def dashboard():
         metricas = fetch_one(
             """
             SELECT
-                COUNT(CASE WHEN status_locacao = 'FINALIZADA'
-                    AND data_hora_devolucao_real >= DATE_FORMAT(CURRENT_DATE, '%%Y-%%m-01')
+                COUNT(CASE WHEN p.status = 'CONFIRMADO'
+                    AND p.confirmado_em >= DATE_FORMAT(CURRENT_DATE, '%%Y-%%m-01')
                     THEN 1 END) AS vendas_mes,
-                COALESCE(SUM(CASE WHEN status_locacao = 'FINALIZADA'
-                    AND data_hora_devolucao_real >= DATE_FORMAT(CURRENT_DATE, '%%Y-%%m-01')
-                    THEN valor_total_final ELSE 0 END), 0) AS receita_mes
-            FROM locacao
+                COALESCE(SUM(CASE WHEN p.status = 'CONFIRMADO'
+                    AND p.confirmado_em >= DATE_FORMAT(CURRENT_DATE, '%%Y-%%m-01')
+                    THEN p.valor ELSE 0 END), 0) AS receita_mes
+            FROM locacao l
+            LEFT JOIN pagamento p ON p.id_locacao=l.id_locacao
             """
         )
         motos = fetch_one(
