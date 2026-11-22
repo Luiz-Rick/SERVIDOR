@@ -157,6 +157,11 @@ def criar_preferencia():
 
     with transaction() as cur:
         contrato, _ = get_locked(cur, id_locacao)
+        # O pagamento só pode ser iniciado depois que o contrato foi emitido,
+        # assinado pelo cliente e aprovado na conferência facial.
+        from services.contratos import ensure_signed
+
+        ensure_signed(cur, contrato)
         if contrato["status_locacao"] in ("CANCELADA", "FINALIZADA"):
             raise ApiError("Locacao nao aceita novos pagamentos.", 409)
 

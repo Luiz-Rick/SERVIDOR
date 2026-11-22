@@ -312,6 +312,7 @@ def listing(reservas=False):
     filtro = " WHERE " + " AND ".join(where) if where else ""
     return fetch_all(
         f"SELECT {COLUNAS}, EXISTS(SELECT 1 FROM contrato_documento d WHERE d.id_locacao=locacao.id_locacao) AS documento_emitido, "
+        "EXISTS(SELECT 1 FROM contrato_assinatura a JOIN contrato_documento d2 ON d2.id_documento=a.id_documento WHERE d2.id_locacao=locacao.id_locacao AND a.status='ASSINADO') AS contrato_assinado, "
         "COALESCE((SELECT p.status FROM pagamento p WHERE p.id_locacao=locacao.id_locacao "
         "ORDER BY p.id_pagamento DESC LIMIT 1),'SEM_PAGAMENTO') AS status_pagamento FROM locacao"
         + filtro

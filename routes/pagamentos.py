@@ -47,6 +47,11 @@ def criar_pagamento():
     )
     with transaction() as cur:
         contrato, _ = get_locked(cur, id)
+        # Bloqueio também no endpoint legado de registro manual: não basta
+        # esconder o botão no frontend, a regra deve ser aplicada no servidor.
+        from services.contratos import ensure_signed
+
+        ensure_signed(cur, contrato)
         cur.execute(
             "SELECT * FROM pagamento WHERE id_locacao=%s AND chave_idempotencia=%s",
             (id, chave),
