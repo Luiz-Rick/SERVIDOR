@@ -15,6 +15,7 @@ REQUIRED_VERSIONS = (
     "005_extras_locacao",
     "006_reparo_pagamentos_checkout",
     "007_preferencia_pagamento",
+    "008_fotos_equipamentos",
 )
 CUSTOMER_STATES = ("PENDENTE", "APROVADO", "REJEITADO", "ATIVO", "INATIVO", "BLOQUEADO")
 BRIDGE_COLUMNS = (
@@ -188,7 +189,7 @@ def required_columns():
             "limite_requisicao": {"chave", "janela", "tentativas"},
             "equipamento_extra": {
                 "id_extra", "codigo", "nome", "descricao", "valor_diaria",
-                "quantidade_total", "ativo", "criado_em", "atualizado_em",
+                "quantidade_total", "ativo", "criado_em", "atualizado_em", "fotos_json",
             },
             "locacao_extra": {
                 "id_locacao", "id_extra", "quantidade", "valor_diaria", "valor_total",

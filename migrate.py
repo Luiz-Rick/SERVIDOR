@@ -294,6 +294,7 @@ def migrate(connection, initialize=False):
                 "005_extras_locacao",
                 "006_reparo_pagamentos_checkout",
                 "007_preferencia_pagamento",
+                "008_fotos_equipamentos",
             ):
                 extra_script = (BASE / "migrations" / f"{version}.sql").read_text(
                     encoding="utf-8"
@@ -353,11 +354,17 @@ def migrate(connection, initialize=False):
                         repair_checkout_schema(cur)
                     elif version == "007_preferencia_pagamento":
                         add_payment_preference_id(cur)
+                    elif version == "008_fotos_equipamentos":
+                        if not _column_exists(cur, "equipamento_extra", "fotos_json"):
+                            cur.execute(
+                                "ALTER TABLE equipamento_extra ADD COLUMN fotos_json JSON NULL"
+                            )
                     if version not in {
                         "003_motivo_rejeicao",
                         "004_pagamentos_financeiro",
                         "006_reparo_pagamentos_checkout",
                         "007_preferencia_pagamento",
+                        "008_fotos_equipamentos",
                     }:
                         statements(cur, extra_script)
                     cur.execute(

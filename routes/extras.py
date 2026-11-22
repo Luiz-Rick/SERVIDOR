@@ -1,6 +1,10 @@
+import base64
+import json
 from functools import wraps
+from io import BytesIO
 
 from flask import Blueprint, g, jsonify
+from PIL import Image, UnidentifiedImageError
 
 from api import ApiError, body, integer, money, text
 from database import fetch_all, transaction
@@ -14,6 +18,29 @@ _ATIVOS = (
     "EM_ANDAMENTO",
     "DEVOLVIDA_EM_ANALISE",
 )
+
+
+def _validar_fotos(data):
+    fotos = data.get("fotos", [])
+    if not isinstance(fotos, list) or len(fotos) > 10:
+        raise ApiError("Máximo de 10 fotos por equipamento.")
+    for foto in fotos:
+        try:
+            if not isinstance(foto, str) or len(foto) > 2_800_000:
+                raise ValueError()
+            raw = base64.b64decode(foto, validate=True)
+            with Image.open(BytesIO(raw)) as image:
+                if image.width * image.height > 16_000_000:
+                    raise ValueError()
+                image.verify()
+        except (
+            ValueError,
+            OSError,
+            UnidentifiedImageError,
+            Image.DecompressionBombError,
+        ):
+            raise ApiError("Foto inválida ou maior que 2 MB.") from None
+    return fotos
 
 
 def _admin_obrigatorio(funcao):
@@ -32,6 +59,7 @@ def _consulta_extras(where="", params=()):
         f"""
         SELECT e.id_extra,e.codigo,e.nome,e.descricao,e.valor_diaria,
                e.quantidade_total,e.ativo,e.criado_em,e.atualizado_em,
+               e.fotos_json,
                e.quantidade_total-COALESCE(SUM(
                  CASE WHEN l.status_locacao IN (%s,%s,%s,%s)
                  THEN le.quantidade ELSE 0 END),0) AS quantidade_disponivel
@@ -49,19 +77,25 @@ def _consulta_extras(where="", params=()):
 @extras_bp.get("")
 def listar_extras():
     extras = _consulta_extras("WHERE e.ativo=1")
+    for extra in extras:
+        extra["fotos"] = json.loads(extra.pop("fotos_json") or "[]")
     return jsonify(extras=extras)
 
 
 @extras_bp.get("/admin")
 @_admin_obrigatorio
 def listar_extras_admin():
-    return jsonify(extras=_consulta_extras())
+    extras = _consulta_extras()
+    for extra in extras:
+        extra["fotos"] = json.loads(extra.pop("fotos_json") or "[]")
+    return jsonify(extras=extras)
 
 
 @extras_bp.post("/admin")
 @_admin_obrigatorio
 def criar_extra():
     data = body()
+    fotos = _validar_fotos(data)
     codigo = text(data.get("codigo"), "codigo", 40).strip().lower()
     nome = text(data.get("nome"), "nome", 100)
     descricao = text(data.get("descricao"), "descricao", 255, True)
@@ -70,9 +104,9 @@ def criar_extra():
     with transaction() as cur:
         cur.execute(
             "INSERT INTO equipamento_extra "
-            "(codigo,nome,descricao,valor_diaria,quantidade_total) "
-            "VALUES (%s,%s,%s,%s,%s)",
-            (codigo, nome, descricao, valor, quantidade),
+            "(codigo,nome,descricao,valor_diaria,quantidade_total,fotos_json) "
+            "VALUES (%s,%s,%s,%s,%s,%s)",
+            (codigo, nome, descricao, valor, quantidade, json.dumps(fotos)),
         )
         extra_id = cur.lastrowid
     return jsonify(id_extra=extra_id), 201
@@ -82,10 +116,19 @@ def criar_extra():
 @_admin_obrigatorio
 def editar_extra(id_extra):
     data = body()
-    permitidos = {"nome", "descricao", "valor_diaria", "quantidade_total", "ativo"}
+    permitidos = {
+        "nome",
+        "descricao",
+        "valor_diaria",
+        "quantidade_total",
+        "ativo",
+        "fotos",
+    }
     if not data or set(data) - permitidos:
         raise ApiError("Informe somente os campos editáveis do equipamento.")
     alteracoes = {}
+    if "fotos" in data:
+        alteracoes["fotos_json"] = json.dumps(_validar_fotos(data))
     if "nome" in data:
         alteracoes["nome"] = text(data["nome"], "nome", 100)
     if "descricao" in data:

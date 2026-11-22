@@ -1,0 +1,2 @@
+-- Armazena somente imagens públicas do equipamento em base64 validado.
+-- migrate.py aplica a coluna de modo reexecutável.

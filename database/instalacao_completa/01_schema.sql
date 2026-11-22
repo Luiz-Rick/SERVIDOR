@@ -33,6 +33,8 @@ SOURCE ../migrations/001_operacional.sql;
 SOURCE ../migrations/002_contratos_assinados.sql;
 SOURCE ../migrations/005_extras_locacao.sql;
 
+ALTER TABLE equipamento_extra ADD COLUMN fotos_json JSON NULL;
+
 -- O dump consolidado possui as tabelas legadas. Estes campos e indices ligam
 -- essa estrutura ao Checkout Pro sem armazenar numero, validade ou CVV.
 ALTER TABLE pagamento
@@ -97,5 +99,6 @@ INSERT INTO schema_migration (version, checksum) VALUES
  ('004_pagamentos_financeiro','558848341d083636f91038081c91ebec01fb676b54c55a1f2424bda81a93b897'),
  ('005_extras_locacao','1f9cef92b26318051be929afccb8d47bfd772604decc696cca76189823f45a5d'),
  ('006_reparo_pagamentos_checkout','beab9913df74f223cb3bb0caead018750f98d0e29adb8008ce92c059b2dfad14'),
- ('007_preferencia_pagamento','8ac4c6729d11f288afbf134eeb3cec8cf3747165cd260e28072fb49fcebae14d')
+ ('007_preferencia_pagamento','8ac4c6729d11f288afbf134eeb3cec8cf3747165cd260e28072fb49fcebae14d'),
+ ('008_fotos_equipamentos','315d9f4c480ff9fab8e5519d5b352a0bd9eed2023bc68425c8e180c23f514e27')
 ON DUPLICATE KEY UPDATE checksum=VALUES(checksum);
