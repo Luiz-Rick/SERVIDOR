@@ -120,6 +120,19 @@ def queue():
     )
 
 
+@contratos_bp.get("/assinados")
+@administrador_obrigatorio
+def signed_contracts():
+    return jsonify(
+        contratos=fetch_all(
+            "SELECT a.id_assinatura,a.id_documento,a.status,a.recebido_em,a.analisado_em,l.codigo_contrato,c.nome_cliente "
+            "FROM contrato_assinatura a JOIN contrato_documento d ON d.id_documento=a.id_documento "
+            "JOIN locacao l ON l.id_locacao=d.id_locacao JOIN cliente c ON c.id_cliente=l.id_cliente "
+            "WHERE a.status='ASSINADO' ORDER BY a.analisado_em DESC LIMIT 200"
+        )
+    )
+
+
 @contratos_bp.post("/assinaturas/<signature_id>/foto")
 @administrador_obrigatorio
 @rate_limit(60, 300)
