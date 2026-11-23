@@ -254,7 +254,7 @@ def issue(rental_id):
         preparation = cur.fetchone()
         if not config or not preparation:
             raise ApiError(
-                "A equipe precisa cadastrar a locadora e completar as condições/vistoria no banco antes da emissão.",
+            "Conclua o cadastro institucional da locadora e as condições da vistoria antes de emitir o contrato.",
                 409,
             )
         issuer = strings(
@@ -280,7 +280,7 @@ def issue(rental_id):
         ):
             if not customer.get(name):
                 raise ApiError(
-                    f"Complete o campo {name} no cadastro antes da emissão.", 409
+                f"O campo institucional '{name}' precisa ser preenchido antes da emissão do contrato.", 409
                 )
         if (
             not bike["renavam"]
