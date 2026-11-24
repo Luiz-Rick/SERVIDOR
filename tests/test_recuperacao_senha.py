@@ -4,6 +4,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from routes.autenticacao import (
+    SMTPDeliveryError,
     _configuracao_recuperacao,
     _enviar_email_recuperacao,
     _hash_token_recuperacao_conta,
@@ -62,6 +63,31 @@ class RecuperacaoTests(unittest.TestCase):
         with app.app_context(), patch.dict("os.environ", {}, clear=True):
             self.assertIsNone(_configuracao_recuperacao())
 
+    def test_smtp_conexao_registra_fase_errno_sem_mensagem_da_excecao(self):
+        config = {
+            "mail_server": "smtp.example.test",
+            "mail_port": 587,
+            "mail_username": "sender@example.test",
+            "mail_password": "private-password",
+            "mail_sender": "sender@example.test",
+            "mail_use_tls": True,
+            "mail_use_ssl": False,
+        }
+        with app.app_context(), patch(
+            "routes.autenticacao.smtplib.SMTP",
+            side_effect=OSError(101, "private-network-details"),
+        ):
+            with self.assertRaises(SMTPDeliveryError) as caught:
+                _enviar_email_recuperacao(
+                    "private-address@example.test", "012345", config
+                )
+
+        self.assertEqual(caught.exception.smtp_phase, "connect")
+        self.assertEqual(caught.exception.smtp_exception_type, "OSError")
+        self.assertEqual(caught.exception.errno, 101)
+        self.assertIsNone(caught.exception.smtp_code)
+        self.assertNotIn("private-network-details", str(caught.exception))
+
     def test_falha_smtp_registra_codigo_sem_dados_sensiveis(self):
         cursor = Mock()
         cursor.fetchone.side_effect = [
@@ -82,8 +108,11 @@ class RecuperacaoTests(unittest.TestCase):
             patch("routes.autenticacao.transaction", fake_transaction),
             patch(
                 "routes.autenticacao._enviar_email_recuperacao",
-                side_effect=SMTPAuthenticationError(
-                    535, b"private-provider-response-and-secret"
+                side_effect=SMTPDeliveryError(
+                    "login",
+                    SMTPAuthenticationError(
+                        535, b"private-provider-response-and-secret"
+                    ),
                 ),
             ),
             patch("routes.autenticacao.execute_query"),
@@ -95,8 +124,16 @@ class RecuperacaoTests(unittest.TestCase):
             )
 
         self.assertEqual(response.status_code, 200)
+        log_error.assert_called_once()
         logged = " ".join(str(value) for value in log_error.call_args.args)
         self.assertIn("SMTPAuthenticationError", logged)
+        self.assertIn("login", logged)
         self.assertIn("535", logged)
+        self.assertEqual(log_error.call_args.args[1:5], (
+            "SMTPAuthenticationError",
+            "login",
+            535,
+            None,
+        ))
         self.assertNotIn("private-provider-response-and-secret", logged)
         self.assertNotIn("private-address@example.test", logged)

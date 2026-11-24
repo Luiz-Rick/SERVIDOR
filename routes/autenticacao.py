@@ -129,26 +129,57 @@ def _hash_token_recuperacao(token):
     ).hexdigest()
 
 
-def _enviar_email_recuperacao(email, token, configuracao):
-    mensagem = EmailMessage()
-    mensagem["Subject"] = "Recuperação de senha"
-    mensagem["From"] = configuracao["mail_sender"]
-    mensagem["To"] = email
-    mensagem.set_content(
-        "Use o código de 6 dígitos abaixo no aplicativo Loca Já para redefinir "
-        "sua senha. Ele expira em 15 minutos e só pode ser utilizado uma vez.\n\n"
-        f"{token}\n\n"
-        "Se você não solicitou esta alteração, ignore esta mensagem."
-    )
+class SMTPDeliveryError(Exception):
+    def __init__(self, phase, cause):
+        self.smtp_phase = phase
+        self.smtp_exception_type = type(cause).__name__
 
+        smtp_code = getattr(cause, "smtp_code", None)
+        self.smtp_code = (
+            smtp_code
+            if type(smtp_code) is int and 100 <= smtp_code <= 599
+            else None
+        )
+
+        error_number = getattr(cause, "errno", None)
+        self.errno = (
+            error_number
+            if type(error_number) is int and 0 <= error_number <= 999999
+            else None
+        )
+        super().__init__("SMTP delivery failed")
+
+
+def _enviar_email_recuperacao(email, token, configuracao):
     tipo_smtp = smtplib.SMTP_SSL if configuracao["mail_use_ssl"] else smtplib.SMTP
-    with tipo_smtp(
-        configuracao["mail_server"], configuracao["mail_port"], timeout=10
-    ) as servidor:
-        if configuracao["mail_use_tls"]:
-            servidor.starttls()
-        servidor.login(configuracao["mail_username"], configuracao["mail_password"])
-        servidor.send_message(mensagem)
+    fase = "compose_message"
+    try:
+        mensagem = EmailMessage()
+        mensagem["Subject"] = "Recuperação de senha"
+        mensagem["From"] = configuracao["mail_sender"]
+        mensagem["To"] = email
+        mensagem.set_content(
+            "Use o código de 6 dígitos abaixo no aplicativo Loca Já para redefinir "
+            "sua senha. Ele expira em 15 minutos e só pode ser utilizado uma vez.\n\n"
+            f"{token}\n\n"
+            "Se você não solicitou esta alteração, ignore esta mensagem."
+        )
+
+        fase = "connect"
+        with tipo_smtp(
+            configuracao["mail_server"], configuracao["mail_port"], timeout=10
+        ) as servidor:
+            if configuracao["mail_use_tls"]:
+                fase = "starttls"
+                servidor.starttls()
+            fase = "login"
+            servidor.login(
+                configuracao["mail_username"], configuracao["mail_password"]
+            )
+            fase = "send_message"
+            servidor.send_message(mensagem)
+    except Exception as error:
+        raise SMTPDeliveryError(fase, error) from None
 
 
 def _enviar_email_cadastro(email, configuracao):
@@ -615,13 +646,27 @@ def recuperar_senha():
             _enviar_email_recuperacao(address, token, config)
         except Exception as error:
             smtp_code = getattr(error, "smtp_code", None)
+            smtp_errno = getattr(error, "errno", None)
+            smtp_phase = getattr(error, "smtp_phase", None)
             if type(smtp_code) is not int or not 100 <= smtp_code <= 599:
                 smtp_code = None
+            if type(smtp_errno) is not int or not 0 <= smtp_errno <= 999999:
+                smtp_errno = None
+            if smtp_phase not in {
+                "compose_message",
+                "connect",
+                "starttls",
+                "login",
+                "send_message",
+            }:
+                smtp_phase = None
             current_app.logger.error(
                 "Falha de entrega SMTP na recuperação: exception_type=%s "
-                "smtp_code=%s request_id=%s",
-                type(error).__name__,
+                "smtp_phase=%s smtp_code=%s errno=%s request_id=%s",
+                getattr(error, "smtp_exception_type", type(error).__name__),
+                smtp_phase,
                 smtp_code,
+                smtp_errno,
                 getattr(g, "request_id", None),
             )
             execute_query(
