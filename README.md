@@ -99,6 +99,12 @@ MAIL_DEFAULT_SENDER e MAIL_USE_TLS/MAIL_USE_SSL. Os aliases em português contin
 aceitos. Mensagens de cadastro/aprovação usam threads sem garantia de reentrega;
 entrega SMTP/Firebase reais ainda precisa de homologação.
 
+A recuperação de senha envia por HTTPS usando a API do Resend e as variáveis
+RESEND_API_KEY e RESEND_FROM_EMAIL. Configure no Railway uma chave do Resend e um
+remetente pertencente a um domínio verificado no provedor. A resposta da API
+confirma aceitação pelo Resend, não entrega garantida na caixa do destinatário.
+Os e-mails de cadastro/aprovação e o worker de contratos continuam usando SMTP.
+
 ## Testes
 
 Instale também as dependências de teste: `python -m pip install -r requirements-test.txt`.
