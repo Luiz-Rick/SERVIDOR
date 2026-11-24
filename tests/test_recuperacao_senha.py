@@ -1,5 +1,7 @@
+from contextlib import contextmanager
+from smtplib import SMTPAuthenticationError
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from routes.autenticacao import (
     _configuracao_recuperacao,
@@ -59,3 +61,42 @@ class RecuperacaoTests(unittest.TestCase):
     def test_smtp_incompleto_diagnostico_seguro(self):
         with app.app_context(), patch.dict("os.environ", {}, clear=True):
             self.assertIsNone(_configuracao_recuperacao())
+
+    def test_falha_smtp_registra_codigo_sem_dados_sensiveis(self):
+        cursor = Mock()
+        cursor.fetchone.side_effect = [
+            {"id": 7, "status": "ATIVO"},
+            {"total": 0},
+        ]
+
+        @contextmanager
+        def fake_transaction():
+            yield cursor
+
+        with (
+            patch(
+                "routes.autenticacao._configuracao_recuperacao",
+                return_value={"configured": True},
+            ),
+            patch("routes.autenticacao._chave_jwt"),
+            patch("routes.autenticacao.transaction", fake_transaction),
+            patch(
+                "routes.autenticacao._enviar_email_recuperacao",
+                side_effect=SMTPAuthenticationError(
+                    535, b"private-provider-response-and-secret"
+                ),
+            ),
+            patch("routes.autenticacao.execute_query"),
+            patch.object(app.logger, "error") as log_error,
+        ):
+            response = app.test_client().post(
+                "/auth/recuperacao",
+                json={"email": "private-address@example.test"},
+            )
+
+        self.assertEqual(response.status_code, 200)
+        logged = " ".join(str(value) for value in log_error.call_args.args)
+        self.assertIn("SMTPAuthenticationError", logged)
+        self.assertIn("535", logged)
+        self.assertNotIn("private-provider-response-and-secret", logged)
+        self.assertNotIn("private-address@example.test", logged)

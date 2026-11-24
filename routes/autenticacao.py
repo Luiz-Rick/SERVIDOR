@@ -613,8 +613,17 @@ def recuperar_senha():
     if token:
         try:
             _enviar_email_recuperacao(address, token, config)
-        except Exception:
-            current_app.logger.error("Falha de entrega SMTP na recuperação.")
+        except Exception as error:
+            smtp_code = getattr(error, "smtp_code", None)
+            if type(smtp_code) is not int or not 100 <= smtp_code <= 599:
+                smtp_code = None
+            current_app.logger.error(
+                "Falha de entrega SMTP na recuperação: exception_type=%s "
+                "smtp_code=%s request_id=%s",
+                type(error).__name__,
+                smtp_code,
+                getattr(g, "request_id", None),
+            )
             execute_query(
                 "UPDATE token_recuperacao SET utilizado_em=CURRENT_TIMESTAMP WHERE token_hash=%s",
                 (hashed,),
