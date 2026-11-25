@@ -108,8 +108,25 @@ class ContractSigningTests(unittest.TestCase):
                 (self.rental["id_locacao"],),
             )
         execute_query(
-            "UPDATE motocicleta SET renavam=%s WHERE id_motocicleta=%s",
-            (self.tag, self.rental["id_motocicleta"]),
+            "UPDATE motocicleta SET renavam=%s,chassi=%s WHERE id_motocicleta=%s",
+            (self.tag, f"CHASSI-{self.tag}", self.rental["id_motocicleta"]),
+        )
+        execute_query(
+            """INSERT INTO manutencao
+               (id_motocicleta,tipo_manutencao,descricao_servico,
+                data_inicio_manutencao,data_conclusao_manutencao,
+                quilometragem_manutencao,status_manutencao)
+               VALUES (%s,'REVISAO','Revisão concluída','2026-11-01 09:00:00',
+                       '2026-11-01 10:00:00',90,'CONCLUIDA')""",
+            (self.rental["id_motocicleta"],),
+        )
+        execute_query(
+            """INSERT INTO manutencao
+               (id_motocicleta,tipo_manutencao,descricao_servico,
+                data_inicio_manutencao,quilometragem_manutencao,status_manutencao)
+               VALUES (%s,'REVISAO','Próxima revisão','2026-12-01 09:00:00',
+                       1000,'AGENDADA')""",
+            (self.rental["id_motocicleta"],),
         )
         self.call(
             "put",
@@ -169,7 +186,19 @@ class ContractSigningTests(unittest.TestCase):
         self.assertIn("Locadora Teste", doc["texto"])
         self.assertIn(str(self.rental["valor_base_locacao"]), doc["texto"])
         self.assertIn("01001000", doc["texto"])
+        self.assertIn(f"CHASSI-{self.tag}", doc["texto"])
+        self.assertIn("01/11/2026", doc["texto"])
+        self.assertIn("01/12/2026", doc["texto"])
         self.assertNotIn(self.password_hash, doc["texto"])
+        saved_row = fetch_one(
+            "SELECT versao_template,documento_cifrado FROM contrato_documento WHERE id_documento=%s",
+            (doc["id_documento"],),
+        )
+        self.assertEqual(saved_row["versao_template"], "2.0")
+        saved = json.loads(
+            unseal(doc["id_documento"], "documento", saved_row["documento_cifrado"])
+        )
+        self.assertIn("data:image/png;base64,", saved["html"])
         execute_query(
             "UPDATE cliente SET nome_cliente='Nome alterado depois' WHERE id_cliente=%s",
             (self.customer,),

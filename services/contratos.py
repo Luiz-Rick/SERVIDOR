@@ -19,6 +19,7 @@ from database import transaction
 from services.documento_contrato import (
     SOURCE_SHA256,
     VERSION,
+    logo_data_uri,
     make_pdf,
     render,
     sha256,
@@ -57,6 +58,28 @@ CONDITION_FIELDS = (
     "combustivel",
 )
 CONSENT = "Li e aceito o contrato identificado pelo hash apresentado e autorizo o registro da selfie e da localização para autenticação e comprovação do aceite, conforme o aviso de privacidade apresentado."
+
+
+def fallback(value):
+    return "—" if value is None or value == "" else value
+
+
+def date_br(value):
+    return value.strftime("%d/%m/%Y") if value else "—"
+
+
+def time_br(value):
+    return value.strftime("%H:%M") if value else "—"
+
+
+def datetime_br(value):
+    return value.strftime("%d/%m/%Y %H:%M") if value else "—"
+
+
+def currency(value):
+    if value is None:
+        return "—"
+    return f"R$ {value:,.2f}".replace(",", "_").replace(".", ",").replace("_", ".")
 
 
 def identifier(value):
@@ -291,8 +314,51 @@ def issue(rental_id):
             raise ApiError(
                 "Confira o Renavam da moto e a validade da CNH no banco.", 409
             )
-        address = f"{customer['logradouro']}, {customer['numero_endereco']}, {customer['complemento'] or ''}, {customer['cidade']}/{customer['uf']}, CEP {customer['cep']}"
+        address_parts = [
+            f"{customer['logradouro']}, {customer['numero_endereco']}",
+            customer.get("complemento"),
+            f"{customer['cidade']}/{customer['uf']}",
+            f"CEP {customer['cep']}",
+        ]
+        address = ", ".join(str(item) for item in address_parts if item)
+
+        cur.execute(
+            """SELECT
+                MAX(CASE WHEN tipo_manutencao='REVISAO' AND status_manutencao='CONCLUIDA'
+                    THEN COALESCE(data_conclusao_manutencao,data_inicio_manutencao) END) AS ultima_revisao,
+                MIN(CASE WHEN tipo_manutencao='REVISAO' AND status_manutencao='AGENDADA'
+                    THEN data_inicio_manutencao END) AS proxima_revisao
+               FROM manutencao WHERE id_motocicleta=%s""",
+            (bike["id_motocicleta"],),
+        )
+        revisions = cur.fetchone() or {}
+        cur.execute(
+            """SELECT GROUP_CONCAT(CONCAT(le.quantidade, 'x ', e.nome)
+                      ORDER BY e.nome SEPARATOR ', ') AS acessorios
+               FROM locacao_extra le
+               JOIN equipamento_extra e ON e.id_extra=le.id_extra
+               WHERE le.id_locacao=%s""",
+            (rental_id,),
+        )
+        accessories = (cur.fetchone() or {}).get("acessorios")
+        cur.execute(
+            """SELECT forma_pagamento FROM pagamento WHERE id_locacao=%s
+               ORDER BY (status='CONFIRMADO') DESC, criado_em DESC, id_pagamento DESC
+               LIMIT 1""",
+            (rental_id,),
+        )
+        payment = cur.fetchone() or {}
+        model_year = None
+        if bike.get("id_modelo"):
+            cur.execute(
+                "SELECT ano_modelo FROM modelo_motocicleta WHERE id_modelo=%s",
+                (bike["id_modelo"],),
+            )
+            model = cur.fetchone()
+            model_year = model.get("ano_modelo") if model else None
+
         document_id = uuid.uuid4().hex
+        issued_at = utcnow()
         quadro = [
             ("Número do contrato", rental["codigo_contrato"]),
             (
@@ -338,12 +404,82 @@ def issue(rental_id):
             "Aviso de privacidade": issuer["aviso_privacidade"],
             "Retenção das evidências": issuer["prazo_retencao"],
         }
+        logo_url = logo_data_uri()
+        structured_issuer = {
+            **issuer,
+            "nome_fantasia": "LocaJá",
+            "telefone_sac": issuer.get("atendimento") or "—",
+            "logo_url": logo_url,
+        }
+        structured_customer = {
+            "nome": fallback(customer.get("nome_cliente")),
+            "cpf": fallback(customer.get("cpf")),
+            "rg": fallback(customer.get("rg")),
+            "cnh_numero": fallback(customer.get("cnh_numero")),
+            "cnh_categoria": fallback(customer.get("cnh_categoria")),
+            "cnh_data_emissao": "—",
+            "cnh_validade": date_br(customer.get("cnh_validade")),
+            "data_nascimento": date_br(customer.get("data_nascimento")),
+            "estado_civil": "—",
+            "profissao": "—",
+            "email": fallback(customer.get("email")),
+            "telefone": fallback(customer.get("telefone")),
+            "celular": fallback(customer.get("telefone")),
+            "endereco_logradouro": fallback(address),
+            "endereco_bairro": "—",
+            "endereco_cidade": fallback(customer.get("cidade")),
+            "endereco_estado": fallback(customer.get("uf")),
+            "endereco_cep": fallback(customer.get("cep")),
+            "condutor_adicional_nome": None,
+            "condutor_adicional_cpf": "—",
+            "condutor_adicional_cnh": "—",
+        }
+        structured_vehicle = {
+            "marca": fallback(bike.get("marca")),
+            "modelo": fallback(bike.get("modelo")),
+            "ano_modelo": fallback(model_year or bike.get("ano_fabricacao")),
+            "cor": fallback(bike.get("cor")),
+            "placa": fallback(bike.get("placa")),
+            "chassi": fallback(bike.get("chassi")),
+            "renavam": fallback(bike.get("renavam")),
+            "km_retirada": fallback(
+                rental.get("quilometragem_inicial")
+                if rental.get("quilometragem_inicial") is not None
+                else bike.get("quilometragem_atual")
+            ),
+            "nivel_combustivel_retirada": "—",
+            "data_ultima_revisao": date_br(revisions.get("ultima_revisao")),
+            "data_proxima_revisao": date_br(revisions.get("proxima_revisao")),
+            "acessorios_entregues": fallback(accessories),
+        }
+        structured_rental = {
+            "data_retirada": date_br(rental.get("data_hora_inicio")),
+            "hora_retirada": time_br(rental.get("data_hora_inicio")),
+            "data_devolucao_prevista": date_br(rental.get("data_hora_devolucao_prevista")),
+            "hora_devolucao_prevista": time_br(rental.get("data_hora_devolucao_prevista")),
+            "local_retirada": "—",
+            "local_devolucao": "—",
+            "quantidade_diarias": fallback(rental.get("quantidade_diarias")),
+            "valor_diaria": currency(rental.get("valor_diaria_contratada")),
+            "modalidade_protecao": fallback(details["condicoes"].get("protecao")),
+            "franquia_km": fallback(details["condicoes"].get("quilometragem")),
+            "valor_caucao": currency(rental.get("valor_caucao")),
+            "valor_total": currency(rental.get("valor_total_final")),
+            "valor_total_extenso": "—",
+            "forma_pagamento": fallback(payment.get("forma_pagamento")),
+        }
         snapshot = {
-            "emitente": issuer,
-            "contrato": {"codigo_contrato": rental["codigo_contrato"]},
+            "emitente": structured_issuer,
+            "contrato": {
+                "codigo_contrato": rental["codigo_contrato"],
+                "data_emissao": datetime_br(issued_at),
+            },
             "documento_id": document_id,
             "versao": VERSION,
             "locatario_nome": customer["nome_cliente"],
+            "locatario": structured_customer,
+            "veiculo": structured_vehicle,
+            "locacao": structured_rental,
             "quadro": quadro,
             "condicoes": conditions,
         }

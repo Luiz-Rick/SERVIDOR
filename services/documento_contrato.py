@@ -1,19 +1,45 @@
 """Renderização local: sem carregar imagens, URLs ou código fornecido pelo cliente."""
 
 import hashlib
+import base64
 from html import escape
 from html.parser import HTMLParser
 from io import BytesIO
+from pathlib import Path
 
 from flask import render_template
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import getSampleStyleSheet
 from reportlab.lib.units import mm
+from reportlab.lib.utils import ImageReader
 from reportlab.platypus import Image, PageBreak, Paragraph, SimpleDocTemplate, Spacer
 
-VERSION = "locacao-v1-2026-11-23"
-SOURCE_SHA256 = "c9806e07d5730e62d1ddb67166a352d8f11c4a1506cf09ed98fbf5855373b48e"
+LEGACY_VERSION = "locacao-v1-2026-11-23"
+VERSION = "2.0"
+BASE_DIR = Path(__file__).resolve().parents[1]
+TEMPLATES = {
+    LEGACY_VERSION: "contratos/locacao_v1.html",
+    VERSION: "contratos/locacao_v2.html",
+}
+LOGO_PATH = BASE_DIR / "static" / "images" / "locaja-logo-contract.png"
+
+
+def source_sha256(version=VERSION):
+    template = BASE_DIR / "templates" / TEMPLATES.get(version, TEMPLATES[LEGACY_VERSION])
+    content = template.read_bytes()
+    if version == VERSION and LOGO_PATH.exists():
+        content += LOGO_PATH.read_bytes()
+    return hashlib.sha256(content).hexdigest()
+
+
+SOURCE_SHA256 = source_sha256()
+
+
+def logo_data_uri():
+    if not LOGO_PATH.exists():
+        return None
+    return "data:image/png;base64," + base64.b64encode(LOGO_PATH.read_bytes()).decode()
 
 
 def sha256(value):
@@ -63,7 +89,22 @@ def text_blocks(html):
 
 
 def render(snapshot, receipt=None):
-    return render_template("contratos/locacao_v1.html", **snapshot, recibo=receipt)
+    version = str(snapshot.get("versao") or LEGACY_VERSION)
+    template = TEMPLATES.get(version, TEMPLATES[LEGACY_VERSION])
+    return render_template(template, **snapshot, recibo=receipt)
+
+
+def _embedded_logo(html):
+    marker = "data:image/png;base64,"
+    start = html.find(marker)
+    if start < 0:
+        return None
+    start += len(marker)
+    end = html.find('"', start)
+    try:
+        return base64.b64decode(html[start:end], validate=True)
+    except (ValueError, TypeError):
+        return None
 
 
 def make_pdf(html, signature_image=None, receipt_html=None):
@@ -96,7 +137,24 @@ def make_pdf(html, signature_image=None, receipt_html=None):
             Image(BytesIO(signature_image), width=100 * mm, height=35 * mm, kind='proportional'),
         ))
 
+    logo = _embedded_logo(html)
+
     def footer(canvas, document):
+        if logo:
+            canvas.saveState()
+            canvas.setFillAlpha(0.045)
+            canvas.drawImage(
+                ImageReader(BytesIO(logo)), 48 * mm, 85 * mm,
+                width=114 * mm, height=114 * mm,
+                preserveAspectRatio=True, mask="auto",
+            )
+            canvas.setFillAlpha(1)
+            canvas.drawImage(
+                ImageReader(BytesIO(logo)), 18 * mm, 278 * mm,
+                width=25 * mm, height=12 * mm,
+                preserveAspectRatio=True, mask="auto",
+            )
+            canvas.restoreState()
         canvas.setFont("Helvetica", 8)
         canvas.drawString(
             18 * mm,
@@ -110,7 +168,7 @@ def make_pdf(html, signature_image=None, receipt_html=None):
         pagesize=A4,
         rightMargin=18 * mm,
         leftMargin=18 * mm,
-        topMargin=16 * mm,
+        topMargin=(26 if logo else 16) * mm,
         bottomMargin=20 * mm,
         title="Contrato de locação LocaJá",
         author="LocaJá",
