@@ -29,24 +29,30 @@ class EmailProviderError(RuntimeError):
 def get_resend_config():
     api_key = (os.getenv("RESEND_API_KEY") or "").strip()
     from_email = (os.getenv("RESEND_FROM_EMAIL") or "").strip()
+    reply_to = (os.getenv("RESEND_REPLY_TO") or "").strip()
     if not api_key or not from_email:
         raise EmailProviderConfigurationError(
             "Resend API key and sender must be configured."
         )
-    return {"api_key": api_key, "from_email": from_email}
+    return {
+        "api_key": api_key,
+        "from_email": from_email,
+        "reply_to": reply_to or None,
+    }
 
 
 def send_email(config, recipient, subject, text):
     phase = "prepare_request"
     try:
-        payload = json.dumps(
-            {
-                "from": config["from_email"],
-                "to": [recipient],
-                "subject": subject,
-                "text": text,
-            }
-        ).encode("utf-8")
+        payload_data = {
+            "from": config["from_email"],
+            "to": [recipient],
+            "subject": subject,
+            "text": text,
+        }
+        if config.get("reply_to"):
+            payload_data["reply_to"] = config["reply_to"]
+        payload = json.dumps(payload_data).encode("utf-8")
         request = Request(
             _RESEND_EMAILS_URL,
             data=payload,

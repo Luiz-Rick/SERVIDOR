@@ -18,6 +18,7 @@ class ResendEmailProviderTests(unittest.TestCase):
             {
                 "RESEND_API_KEY": "re_test_fake_key",
                 "RESEND_FROM_EMAIL": "Loca Ja <no-reply@example.test>",
+                "RESEND_REPLY_TO": "locaja.contato@gmail.com",
             },
             clear=True,
         ):
@@ -25,6 +26,7 @@ class ResendEmailProviderTests(unittest.TestCase):
 
         self.assertEqual(config["api_key"], "re_test_fake_key")
         self.assertEqual(config["from_email"], "Loca Ja <no-reply@example.test>")
+        self.assertEqual(config["reply_to"], "locaja.contato@gmail.com")
 
     def test_envia_json_por_https_com_timeout(self):
         response = MagicMock()
@@ -34,6 +36,7 @@ class ResendEmailProviderTests(unittest.TestCase):
         config = {
             "api_key": "re_test_fake_key",
             "from_email": "Loca Ja <no-reply@example.test>",
+            "reply_to": "locaja.contato@gmail.com",
         }
 
         with patch("services.email_provider.urlopen", return_value=response) as http:
@@ -53,6 +56,7 @@ class ResendEmailProviderTests(unittest.TestCase):
         self.assertEqual(payload["to"], ["cliente@example.test"])
         self.assertEqual(payload["subject"], "Recuperação de senha")
         self.assertEqual(payload["text"], "Código de teste")
+        self.assertEqual(payload["reply_to"], "locaja.contato@gmail.com")
         self.assertEqual(http.call_args.kwargs["timeout"], 10)
 
     def test_http_error_preserva_status_sem_corpo_da_resposta(self):

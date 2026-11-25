@@ -80,6 +80,15 @@ def _configuracao_recuperacao():
         or os.getenv("REMETENTE_DE-E-MAIL")
         or ""
     ).strip() or mail_username
+    # O Google exibe senhas de app em quatro blocos de quatro caracteres.
+    # Aceita a colagem desses blocos com espaços, mas somente para Gmail: outros
+    # provedores podem usar espaços como parte legítima da senha SMTP.
+    if mail_server.casefold() == "smtp.gmail.com":
+        mail_password = "".join(mail_password.split())
+        # O endereço usado no cabeçalho From precisa ser a conta autenticada ou
+        # um alias previamente autorizado no Gmail. Usar a própria conta torna o
+        # envio determinístico para a configuração padrão.
+        mail_sender = mail_username
     try:
         mail_port = int(os.getenv("MAIL_PORT", "587"))
     except ValueError:
@@ -147,6 +156,27 @@ def _enviar_email_recuperacao(email, token, configuracao):
             "Se você não solicitou esta alteração, ignore esta mensagem."
         ),
     )
+
+
+def _enviar_email_recuperacao_smtp(email, token, configuracao):
+    mensagem = EmailMessage()
+    mensagem["Subject"] = "Recuperação de senha"
+    mensagem["From"] = configuracao["mail_sender"]
+    mensagem["To"] = email
+    mensagem.set_content(
+        "Use o código de 6 dígitos abaixo no aplicativo Loca Já para redefinir "
+        "sua senha. Ele expira em 15 minutos e só pode ser utilizado uma vez.\n\n"
+        f"{token}\n\n"
+        "Se você não solicitou esta alteração, ignore esta mensagem."
+    )
+    tipo_smtp = smtplib.SMTP_SSL if configuracao["mail_use_ssl"] else smtplib.SMTP
+    with tipo_smtp(
+        configuracao["mail_server"], configuracao["mail_port"], timeout=10
+    ) as servidor:
+        if configuracao["mail_use_tls"]:
+            servidor.starttls()
+        servidor.login(configuracao["mail_username"], configuracao["mail_password"])
+        servidor.send_message(mensagem)
 
 
 def _enviar_email_cadastro(email, configuracao):
@@ -570,9 +600,14 @@ def recuperar_senha():
     data = body()
     address = validate_email(data.get("email"))
     try:
-        config = get_resend_config()
+        resend_config = get_resend_config()
     except EmailProviderConfigurationError:
-        current_app.logger.error("Configuração do Resend ausente para recuperação.")
+        resend_config = None
+    smtp_config = _configuracao_recuperacao()
+    if not resend_config and not smtp_config:
+        current_app.logger.error(
+            "Configuração de envio ausente para recuperação de senha."
+        )
         raise ApiError("Serviço de recuperação temporariamente indisponível.", 503)
     _chave_jwt()
     token = None
@@ -611,18 +646,37 @@ def recuperar_senha():
                     ),
                 )
     if token:
-        try:
-            _enviar_email_recuperacao(address, token, config)
-        except EmailProviderError as error:
-            current_app.logger.error(
-                "Falha de entrega do e-mail de recuperação: provider=resend "
-                "exception_type=%s phase=%s http_status=%s errno=%s request_id=%s",
-                error.exception_type,
-                error.phase,
-                error.http_status,
-                error.errno,
-                getattr(g, "request_id", None),
-            )
+        delivered = False
+        if resend_config:
+            try:
+                _enviar_email_recuperacao(address, token, resend_config)
+                delivered = True
+            except EmailProviderError as error:
+                current_app.logger.error(
+                    "Falha de entrega do e-mail de recuperação: provider=resend "
+                    "exception_type=%s phase=%s http_status=%s errno=%s request_id=%s",
+                    error.exception_type,
+                    error.phase,
+                    error.http_status,
+                    error.errno,
+                    getattr(g, "request_id", None),
+                )
+        if not delivered and smtp_config:
+            try:
+                _enviar_email_recuperacao_smtp(address, token, smtp_config)
+                delivered = True
+                current_app.logger.info(
+                    "E-mail de recuperação enviado pelo fallback SMTP: request_id=%s",
+                    getattr(g, "request_id", None),
+                )
+            except (OSError, smtplib.SMTPException) as error:
+                current_app.logger.error(
+                    "Falha de entrega do e-mail de recuperação: provider=smtp "
+                    "exception_type=%s request_id=%s",
+                    type(error).__name__,
+                    getattr(g, "request_id", None),
+                )
+        if not delivered:
             execute_query(
                 "UPDATE token_recuperacao SET utilizado_em=CURRENT_TIMESTAMP WHERE token_hash=%s",
                 (hashed,),

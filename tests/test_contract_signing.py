@@ -206,9 +206,13 @@ class ContractSigningTests(unittest.TestCase):
         route = f"/contratos/documentos/{doc['id_documento']}/assinar"
         data = self.acceptance(doc)
         self.call("post", route, {**data, "aceito": False}, self.customer_headers, 400)
-        self.call(
-            "post", route, {**data, "senha": "SenhaErrada"}, self.customer_headers, 401
+        wrong_password = self.call(
+            "post", route, {**data, "senha": "SenhaErrada"}, self.customer_headers, 422
         )
+        self.assertEqual(
+            wrong_password["error"], "Senha incorreta. Confira e tente novamente."
+        )
+        self.call("get", "/auth/sessao", None, self.customer_headers, 200)
         self.call(
             "post",
             route,
@@ -223,6 +227,58 @@ class ContractSigningTests(unittest.TestCase):
             headers=self.other_headers,
         )
         self.assertEqual(response.status_code, 404)
+
+    def test_assinatura_digitada_registra_nome_e_tipo(self):
+        doc = self.document()
+        self.assertEqual(doc["nome_assinante"], "Cliente Teste")
+        route = f"/contratos/documentos/{doc['id_documento']}/assinar"
+        data = self.acceptance(doc)
+        self.call(
+            "post",
+            route,
+            {**data, "tipo_assinatura": "DIGITADA", "nome_assinatura": "Maria123"},
+            self.customer_headers,
+            400,
+        )
+        self.call(
+            "post",
+            route,
+            {**data, "tipo_assinatura": "DIGITADA", "nome_assinatura": "Maria da Silva"},
+            self.customer_headers,
+            422,
+        )
+        signature = self.call(
+            "post",
+            route,
+            {**data, "tipo_assinatura": "DIGITADA", "nome_assinatura": "Cliente Teste"},
+            self.customer_headers,
+            202,
+        )["assinatura"]
+        row = fetch_one(
+            "SELECT evidencia_cifrada FROM contrato_assinatura WHERE id_assinatura=%s",
+            (signature["id_assinatura"],),
+        )
+        evidence = json.loads(
+            unseal(signature["id_assinatura"], "evidencia", row["evidencia_cifrada"])
+        )
+        self.assertEqual(evidence["tipo_assinatura"], "DIGITADA")
+        self.assertEqual(evidence["nome_assinatura"], "Cliente Teste")
+
+    def test_documento_impresso_tem_linha_de_assinatura_fisica(self):
+        doc = self.document()
+        self.assertIn("Assinatura física do LOCATÁRIO/CONTRATANTE", doc["texto"])
+        self.assertIn("____________________________________________________________", doc["texto"])
+        self.assertIn("Cliente Teste", doc["texto"])
+        response = self.client.get(
+            f"/contratos/documentos/{doc['id_documento']}/pdf",
+            headers=self.customer_headers,
+        )
+        self.assertEqual(response.status_code, 200)
+        pdf_text = "\n".join(
+            page.extract_text() or "" for page in PdfReader(BytesIO(response.data)).pages
+        )
+        self.assertIn("Assinatura física do LOCATÁRIO/CONTRATANTE", pdf_text)
+        self.assertIn("________________", pdf_text)
 
     def test_foto_nao_e_aprovacao_e_acesso_e_restrito(self):
         doc = self.document()
@@ -578,4 +634,4 @@ class ContractSigningTests(unittest.TestCase):
                     headers=self.customer_headers,
                     environ_overrides={"REMOTE_ADDR": f"192.0.2.{index + 1}"},
                 )
-                self.assertEqual(response.status_code, 401 if index < 5 else 429)
+                self.assertEqual(response.status_code, 422 if index < 5 else 429)

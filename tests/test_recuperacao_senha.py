@@ -68,6 +68,7 @@ class RecuperacaoTests(unittest.TestCase):
                 "routes.autenticacao.get_resend_config",
                 return_value={"api_key": "fake-api-key", "from_email": "sender@example.test"},
             ),
+            patch("routes.autenticacao._configuracao_recuperacao", return_value=None),
             patch("routes.autenticacao._chave_jwt"),
             patch("routes.autenticacao.transaction", fake_transaction),
             patch(
@@ -93,3 +94,43 @@ class RecuperacaoTests(unittest.TestCase):
         self.assertIn("http_response", logged)
         self.assertIn("422", logged)
         self.assertNotIn("private-address@example.test", logged)
+
+    def test_falha_resend_usa_fallback_smtp(self):
+        cursor = Mock()
+        cursor.fetchone.side_effect = [
+            {"id": 7, "status": "ATIVO"},
+            {"total": 0},
+        ]
+
+        @contextmanager
+        def fake_transaction():
+            yield cursor
+
+        with (
+            patch(
+                "routes.autenticacao.get_resend_config",
+                return_value={"api_key": "fake-api-key", "from_email": "sender@example.test"},
+            ),
+            patch(
+                "routes.autenticacao._configuracao_recuperacao",
+                return_value={"mail_server": "smtp.example.test"},
+            ),
+            patch("routes.autenticacao._chave_jwt"),
+            patch("routes.autenticacao.transaction", fake_transaction),
+            patch(
+                "routes.autenticacao._enviar_email_recuperacao",
+                side_effect=EmailProviderError(
+                    "http_response", "HTTPError", http_status=403
+                ),
+            ),
+            patch("routes.autenticacao._enviar_email_recuperacao_smtp") as send_smtp,
+            patch("routes.autenticacao.execute_query") as invalidate,
+        ):
+            response = app.test_client().post(
+                "/auth/recuperacao",
+                json={"email": "private-address@example.test"},
+            )
+
+        self.assertEqual(response.status_code, 200)
+        send_smtp.assert_called_once()
+        invalidate.assert_not_called()

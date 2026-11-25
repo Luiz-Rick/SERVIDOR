@@ -5,6 +5,7 @@ import hmac
 import json
 import math
 import secrets
+import unicodedata
 import uuid
 from datetime import timedelta
 from io import BytesIO
@@ -342,6 +343,7 @@ def issue(rental_id):
             "contrato": {"codigo_contrato": rental["codigo_contrato"]},
             "documento_id": document_id,
             "versao": VERSION,
+            "locatario_nome": customer["nome_cliente"],
             "quadro": quadro,
             "condicoes": conditions,
         }
@@ -395,6 +397,7 @@ def preview(document_id):
             "id_documento": document_id,
             "id_locacao": doc["id_locacao"],
             "sha256_documento": doc["sha256_documento"],
+            "nome_assinante": saved["nome"],
             "texto": "\n\n".join(value for _, value in text_blocks(saved["html"])),
             "aceite": CONSENT,
             "assinatura": latest(cur, document_id),
@@ -481,7 +484,15 @@ def handwritten_signature(data):
                 raise ValueError()
         return raw
     except (ValueError, TypeError, OSError, Image.DecompressionBombError):
-        raise ApiError('Desenhe sua assinatura antes de enviar o contrato.') from None
+        raise ApiError('Assine ou adote seu nome antes de enviar o contrato.') from None
+
+
+def normalized_signature_name(value):
+    return "".join(
+        character
+        for character in unicodedata.normalize("NFKD", value.casefold())
+        if character.isalpha() and not unicodedata.combining(character)
+    )
 
 
 def submit(document_id, data):
@@ -489,6 +500,17 @@ def submit(document_id, data):
         raise ApiError("Somente o próprio cliente pode assinar.", 403)
     if data.get("aceito") is not True:
         raise ApiError("O aceite expresso do contrato é obrigatório.")
+    signature_type = data.get("tipo_assinatura", "DESENHADA")
+    if signature_type not in ("DESENHADA", "DIGITADA"):
+        raise ApiError("Tipo de assinatura inválido.")
+    typed_name = None
+    if signature_type == "DIGITADA":
+        typed_name = text(data.get("nome_assinatura"), "nome da assinatura", 120)
+        if len(typed_name) < 3 or any(
+            not (character.isalpha() or character in " -'")
+            for character in typed_name
+        ):
+            raise ApiError("Digite seu nome usando letras para adotar a assinatura.")
     secret = password(data.get("senha"))
     geo = location(data.get("localizacao"))
     picture = photo(data.get("foto_base64"))
@@ -505,7 +527,7 @@ def submit(document_id, data):
                 "Documento diferente do apresentado. Atualize a leitura.", 409
             )
         cur.execute(
-            "SELECT senha_hash,status_cliente,versao_token FROM cliente WHERE id_cliente=%s",
+            "SELECT nome_cliente,senha_hash,status_cliente,versao_token FROM cliente WHERE id_cliente=%s",
             (doc["id_cliente"],),
         )
         customer = cur.fetchone()
@@ -516,9 +538,14 @@ def submit(document_id, data):
         if (
             customer["status_cliente"] not in ("ATIVO", "APROVADO")
             or customer["versao_token"] != g.identidade_jwt["versao"]
-            or not password_ok
         ):
-            raise ApiError("Não foi possível confirmar a senha e a sessão.", 401)
+            raise ApiError("Sessão expirada. Entre novamente na sua conta.", 401)
+        if not password_ok:
+            raise ApiError("Senha incorreta. Confira e tente novamente.", 422)
+        if typed_name and normalized_signature_name(typed_name) != normalized_signature_name(
+            customer["nome_cliente"]
+        ):
+            raise ApiError("Digite o nome completo do seu cadastro para adotar a assinatura.", 422)
         previous = latest(cur, document_id)
         if previous and previous["status"] in ("EM_ANALISE", "ASSINADO"):
             return previous
@@ -531,6 +558,8 @@ def submit(document_id, data):
             "sha256_foto": sha256(picture),
             'assinatura_manuscrita_base64': base64.b64encode(handwritten).decode(),
             'sha256_assinatura_manuscrita': sha256(handwritten),
+            "tipo_assinatura": signature_type,
+            "nome_assinatura": typed_name,
             "aceite": CONSENT,
             "aceito_em_utc": utcnow().isoformat() + "Z",
             "localizacao": geo,
@@ -624,6 +653,8 @@ def review(signature_id, data):
                 ),
                 "IP registrado": evidence["ip"],
                 "Autenticação": evidence["autenticacao"],
+                "Tipo de assinatura": evidence.get("tipo_assinatura", "DESENHADA"),
+                "Nome adotado na assinatura": evidence.get("nome_assinatura") or "Não se aplica",
                 "Validação facial": "Conferência humana com documento; sem prova de vida automatizada",
                 "SHA-256 do documento aceito": doc["sha256_documento"],
                 "Identificador da assinatura": signature_id,

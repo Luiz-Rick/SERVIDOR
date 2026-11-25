@@ -12,7 +12,7 @@ from reportlab.lib.styles import getSampleStyleSheet
 from reportlab.lib.units import mm
 from reportlab.platypus import Image, PageBreak, Paragraph, SimpleDocTemplate, Spacer
 
-VERSION = "locacao-v1-2026-11"
+VERSION = "locacao-v1-2026-11-23"
 SOURCE_SHA256 = "c9806e07d5730e62d1ddb67166a352d8f11c4a1506cf09ed98fbf5855373b48e"
 
 
@@ -92,7 +92,7 @@ def make_pdf(html, signature_image=None, receipt_html=None):
     if signature_image:
         story.extend((
             Spacer(1, 5 * mm),
-            Paragraph('Assinatura manuscrita eletrônica do cliente', styles['Heading2']),
+            Paragraph('Assinatura eletrônica do cliente', styles['Heading2']),
             Image(BytesIO(signature_image), width=100 * mm, height=35 * mm, kind='proportional'),
         ))
 
