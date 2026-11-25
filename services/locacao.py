@@ -1,5 +1,3 @@
-from api import utcnow
-
 """Reservas, contratos e devoluções compartilham o registro consolidado locacao."""
 
 import math
@@ -8,7 +6,7 @@ from decimal import Decimal
 
 from flask import current_app, g
 
-from api import ApiError, audit, boolean, instant, integer, money, owner, text
+from api import ApiError, audit, boolean, instant, integer, money, owner, text, utcnow
 from database import fetch_all, transaction
 
 ATIVOS = (

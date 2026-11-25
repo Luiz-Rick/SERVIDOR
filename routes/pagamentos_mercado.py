@@ -4,7 +4,7 @@ import os
 from decimal import Decimal
 
 import mercadopago
-from flask import Blueprint, g, jsonify, request, url_for
+from flask import Blueprint, g, jsonify, request
 
 from api import ApiError, body, integer, money, utcnow
 from database import transaction
