@@ -670,11 +670,13 @@ def recuperar_senha():
             except EmailProviderError as error:
                 current_app.logger.error(
                     "Falha de entrega do e-mail de recuperação: provider=resend "
-                    "exception_type=%s phase=%s http_status=%s errno=%s request_id=%s",
+                    "exception_type=%s phase=%s http_status=%s errno=%s "
+                    "provider_error=%s request_id=%s",
                     error.exception_type,
                     error.phase,
                     error.http_status,
                     error.errno,
+                    error.provider_error,
                     getattr(g, "request_id", None),
                 )
         if not delivered and smtp_config:

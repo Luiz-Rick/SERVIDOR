@@ -1,5 +1,6 @@
 import json
 import unittest
+from io import BytesIO
 from unittest.mock import MagicMock, patch
 from urllib.error import HTTPError, URLError
 
@@ -77,6 +78,29 @@ class ResendEmailProviderTests(unittest.TestCase):
         self.assertEqual(caught.exception.http_status, 422)
         self.assertEqual(caught.exception.phase, "http_response")
         self.assertNotIn(provider_response.decode(), str(caught.exception))
+
+    def test_http_error_classifica_nome_sem_mensagem(self):
+        provider_response = json.dumps(
+            {
+                "name": "validation_error",
+                "message": "private-domain-or-recipient-details",
+            }
+        ).encode("utf-8")
+        error = HTTPError(
+            "https://api.resend.com/emails",
+            403,
+            "Forbidden",
+            hdrs=None,
+            fp=BytesIO(provider_response),
+        )
+        config = {"api_key": "re_test_fake_key", "from_email": "sender@example.test"}
+
+        with patch("services.email_provider.urlopen", side_effect=error):
+            with self.assertRaises(EmailProviderError) as caught:
+                send_email(config, "cliente@example.test", "Assunto", "Mensagem")
+
+        self.assertEqual(caught.exception.provider_error, "validation_error")
+        self.assertNotIn("private-domain-or-recipient-details", str(caught.exception))
 
     def test_network_error_registra_errno_sem_detalhes_sensiveis(self):
         config = {"api_key": "re_test_fake_key", "from_email": "sender@example.test"}

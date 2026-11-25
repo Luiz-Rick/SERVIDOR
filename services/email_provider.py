@@ -7,6 +7,20 @@ from urllib.request import Request, urlopen
 _RESEND_EMAILS_URL = "https://api.resend.com/emails"
 _REQUEST_TIMEOUT_SECONDS = 10
 _EMAIL_PHASES = {"prepare_request", "request", "http_response"}
+_PROVIDER_ERROR_NAMES = {
+    "invalid_idempotency_key",
+    "validation_error",
+    "missing_api_key",
+    "restricted_api_key",
+    "email_above_quota",
+    "invalid_permission",
+    "suspended_api_key",
+    "not_found",
+    "method_not_allowed",
+    "concurrent_idempotent_requests",
+    "invalid_idempotent_request",
+    "resource_locked",
+}
 
 
 class EmailProviderConfigurationError(RuntimeError):
@@ -14,7 +28,14 @@ class EmailProviderConfigurationError(RuntimeError):
 
 
 class EmailProviderError(RuntimeError):
-    def __init__(self, phase, exception_type, http_status=None, errno=None):
+    def __init__(
+        self,
+        phase,
+        exception_type,
+        http_status=None,
+        errno=None,
+        provider_error=None,
+    ):
         self.phase = phase if phase in _EMAIL_PHASES else "request"
         self.exception_type = exception_type
         self.http_status = (
@@ -23,6 +44,7 @@ class EmailProviderError(RuntimeError):
             else None
         )
         self.errno = errno if type(errno) is int and 0 <= errno <= 999999 else None
+        self.provider_error = provider_error
         super().__init__("Email provider request failed")
 
 
@@ -75,11 +97,20 @@ def send_email(config, recipient, subject, text):
     except EmailProviderError:
         raise
     except HTTPError as error:
+        provider_error = None
+        try:
+            body = json.loads(error.read().decode("utf-8"))
+            candidate = body.get("name") or body.get("type")
+            if candidate in _PROVIDER_ERROR_NAMES:
+                provider_error = candidate
+        except (json.JSONDecodeError, UnicodeDecodeError, AttributeError):
+            pass
         error.close()
         raise EmailProviderError(
             "http_response",
             type(error).__name__,
             http_status=error.code,
+            provider_error=provider_error,
         ) from None
     except (URLError, OSError, TimeoutError) as error:
         cause = error.reason if isinstance(error, URLError) else error
