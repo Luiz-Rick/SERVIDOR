@@ -38,6 +38,13 @@ aut_bp = Blueprint("aut", __name__, url_prefix="/auth")
 _MENSAGEM_RECUPERACAO = "Se o e-mail estiver cadastrado, você receberá as instruções para recuperar sua senha."
 
 
+class SMTPDeliveryError(RuntimeError):
+    def __init__(self, phase, exception_type):
+        self.phase = phase
+        self.exception_type = exception_type
+        super().__init__("SMTP delivery failed")
+
+
 def _verificar_senha(senha, senha_armazenada):
     try:
         if check_password_hash(senha_armazenada, senha):
@@ -169,14 +176,23 @@ def _enviar_email_recuperacao_smtp(email, token, configuracao):
         f"{token}\n\n"
         "Se você não solicitou esta alteração, ignore esta mensagem."
     )
-    tipo_smtp = smtplib.SMTP_SSL if configuracao["mail_use_ssl"] else smtplib.SMTP
-    with tipo_smtp(
-        configuracao["mail_server"], configuracao["mail_port"], timeout=10
-    ) as servidor:
-        if configuracao["mail_use_tls"]:
-            servidor.starttls()
-        servidor.login(configuracao["mail_username"], configuracao["mail_password"])
-        servidor.send_message(mensagem)
+    phase = "connect"
+    try:
+        tipo_smtp = smtplib.SMTP_SSL if configuracao["mail_use_ssl"] else smtplib.SMTP
+        with tipo_smtp(
+            configuracao["mail_server"], configuracao["mail_port"], timeout=10
+        ) as servidor:
+            if configuracao["mail_use_tls"]:
+                phase = "starttls"
+                servidor.starttls()
+            phase = "login"
+            servidor.login(
+                configuracao["mail_username"], configuracao["mail_password"]
+            )
+            phase = "send_message"
+            servidor.send_message(mensagem)
+    except (OSError, smtplib.SMTPException) as error:
+        raise SMTPDeliveryError(phase, type(error).__name__) from None
 
 
 def _enviar_email_cadastro(email, configuracao):
@@ -669,11 +685,12 @@ def recuperar_senha():
                     "E-mail de recuperação enviado pelo fallback SMTP: request_id=%s",
                     getattr(g, "request_id", None),
                 )
-            except (OSError, smtplib.SMTPException) as error:
+            except SMTPDeliveryError as error:
                 current_app.logger.error(
                     "Falha de entrega do e-mail de recuperação: provider=smtp "
-                    "exception_type=%s request_id=%s",
-                    type(error).__name__,
+                    "exception_type=%s phase=%s request_id=%s",
+                    error.exception_type,
+                    error.phase,
                     getattr(g, "request_id", None),
                 )
         if not delivered:

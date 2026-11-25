@@ -5,7 +5,9 @@ from unittest.mock import Mock, patch
 from routes.autenticacao import (
     _configuracao_recuperacao,
     _enviar_email_recuperacao,
+    _enviar_email_recuperacao_smtp,
     _hash_token_recuperacao_conta,
+    SMTPDeliveryError,
 )
 from services.email_provider import EmailProviderError
 from tests import app
@@ -134,3 +136,23 @@ class RecuperacaoTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         send_smtp.assert_called_once()
         invalidate.assert_not_called()
+
+    def test_falha_smtp_informa_etapa_sem_expor_configuracao(self):
+        config = {
+            "mail_server": "smtp.example.test",
+            "mail_port": 587,
+            "mail_username": "sender@example.test",
+            "mail_password": "private-password",
+            "mail_sender": "sender@example.test",
+            "mail_use_tls": True,
+            "mail_use_ssl": False,
+        }
+        with patch("routes.autenticacao.smtplib.SMTP", side_effect=OSError("private")):
+            with self.assertRaises(SMTPDeliveryError) as caught:
+                _enviar_email_recuperacao_smtp(
+                    "cliente@example.test", "012345", config
+                )
+
+        self.assertEqual(caught.exception.phase, "connect")
+        self.assertEqual(caught.exception.exception_type, "OSError")
+        self.assertNotIn("private-password", str(caught.exception))
