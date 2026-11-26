@@ -66,18 +66,22 @@ def responder(pergunta):
             api_key=chave,
             http_options=types.HttpOptions(timeout=int(timeout * 1000)),
         )
-        response = client.models.generate_content(
+        # A API de Interactions é a interface recomendada para os modelos
+        # atuais do Gemini e evita depender do endpoint legado generateContent.
+        response = client.interactions.create(
             model=modelo,
-            contents=pergunta,
-            config=types.GenerateContentConfig(
-                system_instruction=_system_prompt(_catalogo()),
-                temperature=0.2,
-                max_output_tokens=500,
+            input=(
+                _system_prompt(_catalogo())
+                + "\n\nPERGUNTA DO USUÁRIO:\n"
+                + pergunta
             ),
+            store=False,
+            temperature=0.2,
+            max_output_tokens=500,
         )
     except Exception as error:
         raise RuntimeError("provedor de IA indisponível") from error
-    answer = getattr(response, "text", None)
+    answer = getattr(response, "output_text", None)
     if not isinstance(answer, str) or not answer.strip():
         raise RuntimeError("resposta inválida do provedor de IA")
     return answer.strip()
