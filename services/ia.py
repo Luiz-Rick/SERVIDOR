@@ -87,10 +87,13 @@ def responder(pergunta):
         )
     except Exception as error:
         status = getattr(error, "code", None) or getattr(error, "status_code", None)
-        if status in (401, 403):
+        message = str(error).casefold()
+        if status in (401, 403) or "api key" in message or "permission" in message:
             code = "credencial_sem_acesso"
-        elif status == 404:
+        elif status == 404 or "not_found" in message or "not found" in message:
             code = "modelo_indisponivel"
+        elif "quota" in message or "billing" in message:
+            code = "billing_ou_cota"
         elif isinstance(error, (TimeoutError,)) or "timeout" in str(error).casefold():
             code = "timeout_provedor"
         else:
