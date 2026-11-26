@@ -4,7 +4,7 @@ from flask import Blueprint, current_app, g, jsonify
 
 from api import ApiError, body, text
 from rate_limit import rate_limit
-from services.ia import responder
+from services.ia import IaProviderError, responder
 
 ia_bp = Blueprint("ia", __name__, url_prefix="/ia")
 
@@ -29,11 +29,13 @@ def chat():
     pergunta = text(data.get("pergunta"), "pergunta", 2000)
     try:
         resposta = responder(pergunta)
-    except RuntimeError as error:
+    except IaProviderError as error:
         current_app.logger.warning(
-            "LocaAI indisponível: type=%s request_id=%s",
-            type(error).__name__,
+            "LocaAI indisponível: code=%s request_id=%s",
+            error.code,
             getattr(g, "request_id", None),
         )
-        raise ApiError("Assistente temporariamente indisponível.", 503) from None
+        return jsonify(
+            error="Assistente temporariamente indisponível.", codigo=error.code
+        ), 503
     return jsonify(resposta=resposta, escopo="informativo")

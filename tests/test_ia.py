@@ -2,6 +2,7 @@ import unittest
 from unittest.mock import patch
 
 from app import app
+from services.ia import IaProviderError
 
 
 class IaTests(unittest.TestCase):
@@ -17,10 +18,11 @@ class IaTests(unittest.TestCase):
         responder.assert_called_once_with("Quais motos existem?")
 
     def test_chat_nao_expoe_erro_do_provedor(self):
-        with patch("routes.ia.responder", side_effect=RuntimeError("segredo")):
+        with patch("routes.ia.responder", side_effect=IaProviderError("credencial_sem_acesso")):
             response = self.client.post("/ia/chat", json={"pergunta": "oi"})
         self.assertEqual(response.status_code, 503)
-        self.assertEqual(response.json, {"error": "Assistente temporariamente indisponível."})
+        self.assertEqual(response.json["error"], "Assistente temporariamente indisponível.")
+        self.assertEqual(response.json["codigo"], "credencial_sem_acesso")
 
     def test_chat_rejeita_pergunta_grande(self):
         response = self.client.post("/ia/chat", json={"pergunta": "x" * 2001})

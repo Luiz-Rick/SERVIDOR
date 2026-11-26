@@ -6,6 +6,12 @@ import os
 from database import fetch_all
 
 
+class IaProviderError(RuntimeError):
+    def __init__(self, code):
+        super().__init__(code)
+        self.code = code
+
+
 def _catalogo():
     try:
         motos = fetch_all(
@@ -80,8 +86,17 @@ def responder(pergunta):
             max_output_tokens=500,
         )
     except Exception as error:
-        raise RuntimeError("provedor de IA indisponível") from error
+        status = getattr(error, "code", None) or getattr(error, "status_code", None)
+        if status in (401, 403):
+            code = "credencial_sem_acesso"
+        elif status == 404:
+            code = "modelo_indisponivel"
+        elif isinstance(error, (TimeoutError,)) or "timeout" in str(error).casefold():
+            code = "timeout_provedor"
+        else:
+            code = "erro_provedor"
+        raise IaProviderError(code) from error
     answer = getattr(response, "output_text", None)
     if not isinstance(answer, str) or not answer.strip():
-        raise RuntimeError("resposta inválida do provedor de IA")
+        raise IaProviderError("resposta_invalida")
     return answer.strip()
