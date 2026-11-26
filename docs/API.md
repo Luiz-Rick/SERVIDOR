@@ -51,6 +51,7 @@ de senha invalida o acesso. Tokens antigos sem essas claims exigem novo login.
 | /devolucoes | GET; POST | Consulta própria/equipe; registro por equipe |
 | /manutencoes | GET; POST; PUT /<id>/status | Equipe |
 | /sinistros | GET; POST | Cliente titular relata; avaliação financeira só equipe |
+| /ia/status | GET | Público; informa apenas se o provedor Gemini está configurado |
 | /ia/chat | POST | Público, somente informativo; limite de 20 chamadas/minuto por IP |
 
 `POST /ia/chat` recebe `{ "pergunta": "..." }` (até 2.000 caracteres) e retorna
