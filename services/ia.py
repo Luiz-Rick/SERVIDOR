@@ -51,6 +51,9 @@ def responder(pergunta):
     modelo = (
         os.getenv("GEMINI_MODEL") or os.getenv("IA_MODEL") or "gemini-3.8-flash"
     ).strip()
+    # Corrige uma grafia comum configurada manualmente no Railway.
+    if modelo == "gemini-3.8-flas":
+        modelo = "gemini-3.8-flash"
     try:
         timeout = min(max(float(os.getenv("IA_TIMEOUT", "15")), 1), 60)
     except ValueError:

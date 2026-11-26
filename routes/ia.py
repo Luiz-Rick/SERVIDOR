@@ -12,10 +12,13 @@ ia_bp = Blueprint("ia", __name__, url_prefix="/ia")
 @ia_bp.get("/status")
 def status():
     """Diagnóstico não sensível para confirmar a configuração do provedor."""
+    modelo = os.getenv("GEMINI_MODEL") or os.getenv("IA_MODEL") or "gemini-3.8-flash"
+    if modelo == "gemini-3.8-flas":
+        modelo = "gemini-3.8-flash"
     return jsonify(
         configurada=bool((os.getenv("GEMINI_API_KEY") or os.getenv("IA_API_KEY") or "").strip()),
         provedor="gemini",
-        modelo=os.getenv("GEMINI_MODEL") or os.getenv("IA_MODEL") or "gemini-3.8-flash",
+        modelo=modelo,
     )
 
 
