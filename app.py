@@ -26,6 +26,7 @@ from routes.funcionarios import funcionarios_bp
 from routes.jwt_auth import JWTConfiguracaoError
 from routes.locacoes import locacoes_bp
 from routes.manutencao import manutencao_bp
+from routes.ia import ia_bp
 from routes.modelos_motocicletas import modelo_motocicleta_bp
 from routes.motocicleta import motocicleta_bp
 from routes.pagamentos import pagamentos_bp
@@ -159,6 +160,7 @@ app.register_blueprint(devolucao_bp)
 app.register_blueprint(extras_bp)
 app.register_blueprint(sinistros_bp)
 app.register_blueprint(manutencao_bp)
+app.register_blueprint(ia_bp)
 
 
 @app.before_request

@@ -7,6 +7,19 @@ e [docs/API.md](docs/API.md) para os contratos.
 Para o SQL de produção enviado, siga
 [docs/ATUALIZACAO_PRODUCAO.md](docs/ATUALIZACAO_PRODUCAO.md).
 
+## LocaAI
+
+O assistente informativo está disponível em `POST /ia/chat`. A rota é pública
+para permitir dúvidas antes do login, tem limite compartilhado de requisições e
+consulta somente catálogo e equipamentos ativos. A chave do provedor fica
+exclusivamente no backend. Configure `GEMINI_API_KEY`, `GEMINI_MODEL` e
+`IA_TIMEOUT` no ambiente de execução; nunca coloque a chave no Flutter. A
+integração usa o SDK nativo `google-genai` e não o endpoint compatível com OpenAI.
+
+Nesta primeira versão a LocaAI não executa reservas, pagamentos, contratos,
+assinaturas ou alterações cadastrais/status. Esses fluxos continuam exigindo as
+rotas oficiais e confirmação do usuário.
+
 Contratos preenchidos pelo banco, evidências faciais cifradas, análise, e-mail e
 preparação do banco railway estão em
 [docs/CONTRATOS_ASSINATURA.md](docs/CONTRATOS_ASSINATURA.md).

@@ -51,6 +51,13 @@ de senha invalida o acesso. Tokens antigos sem essas claims exigem novo login.
 | /devolucoes | GET; POST | Consulta própria/equipe; registro por equipe |
 | /manutencoes | GET; POST; PUT /<id>/status | Equipe |
 | /sinistros | GET; POST | Cliente titular relata; avaliação financeira só equipe |
+| /ia/chat | POST | Público, somente informativo; limite de 20 chamadas/minuto por IP |
+
+`POST /ia/chat` recebe `{ "pergunta": "..." }` (até 2.000 caracteres) e retorna
+`{ "resposta": "...", "escopo": "informativo" }`. A LocaAI consulta apenas
+catálogo e equipamentos ativos. Não executa reservas, pagamentos, contratos,
+assinaturas nem alterações de cadastro/status. Sem `GEMINI_API_KEY`, a rota retorna
+503 sem expor detalhes do provedor.
 
 Listagens de clientes/motos/contratos/eventos limitam a 500 registros. Paginação
 completa deve ser adicionada antes de ultrapassar esse volume operacional.
