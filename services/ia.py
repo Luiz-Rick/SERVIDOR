@@ -72,19 +72,26 @@ def responder(pergunta):
             api_key=chave,
             http_options=types.HttpOptions(timeout=int(timeout * 1000)),
         )
-        # A API de Interactions é a interface recomendada para os modelos
-        # atuais do Gemini e evita depender do endpoint legado generateContent.
-        response = client.interactions.create(
-            model=modelo,
-            input=(
-                _system_prompt(_catalogo())
-                + "\n\nPERGUNTA DO USUÁRIO:\n"
-                + pergunta
-            ),
-            store=False,
-            temperature=0.2,
-            max_output_tokens=500,
-        )
+        prompt = _system_prompt(_catalogo()) + "\n\nPERGUNTA DO USUÁRIO:\n" + pergunta
+        if "flash-lite" in modelo.casefold():
+            response = client.models.generate_content(
+                model=modelo,
+                contents=prompt,
+                config=types.GenerateContentConfig(
+                    temperature=0.2,
+                    max_output_tokens=500,
+                ),
+            )
+        else:
+            # A API de Interactions é a interface recomendada para os modelos
+            # atuais do Gemini e evita depender do endpoint legado.
+            response = client.interactions.create(
+                model=modelo,
+                input=prompt,
+                store=False,
+                temperature=0.2,
+                max_output_tokens=500,
+            )
     except Exception as error:
         status = getattr(error, "code", None) or getattr(error, "status_code", None)
         message = str(error).casefold()
@@ -99,7 +106,7 @@ def responder(pergunta):
         else:
             code = "erro_provedor"
         raise IaProviderError(code) from error
-    answer = getattr(response, "output_text", None)
+    answer = getattr(response, "text", None) or getattr(response, "output_text", None)
     if not isinstance(answer, str) or not answer.strip():
         raise IaProviderError("resposta_invalida")
     return answer.strip()
