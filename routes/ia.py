@@ -2,7 +2,7 @@ import os
 
 from flask import Blueprint, current_app, g, jsonify
 
-from api import ApiError, body, text
+from api import body, text
 from rate_limit import rate_limit
 from services.ia import IaProviderError, responder
 
