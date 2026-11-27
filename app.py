@@ -76,7 +76,10 @@ def database_error(error):
 def unexpected_error(error):
     if isinstance(error, HTTPException):
         return jsonify(error=error.description), error.code
-    app.logger.error(
+    # Preserve the request id while logging the traceback. Registrar apenas
+    # o tipo (por exemplo, ``TypeError``) impossibilita corrigir falhas reais
+    # no ambiente publicado, especialmente durante a emissão contratual.
+    app.logger.exception(
         "Falha interna: type=%s request_id=%s",
         type(error).__name__,
         getattr(g, "request_id", None),

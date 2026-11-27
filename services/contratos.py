@@ -61,7 +61,12 @@ CONSENT = "Li e aceito o contrato identificado pelo hash apresentado e autorizo 
 
 
 def fallback(value):
-    return "—" if value is None or value == "" else value
+    # Values read from MySQL can be ``Decimal`` or numeric types.  The
+    # contract snapshot is sealed as JSON, so normalize every displayed
+    # fallback value to text before serializing it.  Leaving a DECIMAL (for
+    # example the vehicle's current mileage) in the snapshot makes
+    # ``json.dumps`` raise ``TypeError`` and aborts contract issuance.
+    return "—" if value is None or value == "" else str(value)
 
 
 def date_br(value):
