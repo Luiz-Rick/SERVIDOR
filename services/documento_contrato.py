@@ -13,7 +13,15 @@ from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import getSampleStyleSheet
 from reportlab.lib.units import mm
 from reportlab.lib.utils import ImageReader
-from reportlab.platypus import Image, PageBreak, Paragraph, SimpleDocTemplate, Spacer
+from reportlab.platypus import (
+    Image,
+    PageBreak,
+    Paragraph,
+    SimpleDocTemplate,
+    Spacer,
+    Table,
+    TableStyle,
+)
 
 LEGACY_VERSION = "locacao-v1-2026-11-23"
 VERSION = "2.0"
@@ -88,6 +96,132 @@ def text_blocks(html):
     return parser.blocks
 
 
+class V2PdfParser(HTMLParser):
+    """Convert the institutional HTML into styled ReportLab flowables.
+
+    ReportLab does not interpret the CSS in ``locacao_v2.html``.  The old
+    implementation consequently flattened the whole document into paragraphs,
+    which made the PDF look unrelated to the template.  This small parser
+    keeps the document local and deterministic while preserving the important
+    visual structure: headings, form tables and the embedded logo.
+    """
+
+    def __init__(self, styles):
+        super().__init__(convert_charrefs=True)
+        self.styles = styles
+        self.story = []
+        self.skip = 0
+        self.tag = None
+        self.buffer = []
+        self.table = None
+        self.row = None
+        self.cell = None
+
+    def _text(self):
+        return " ".join("".join(self.buffer).split())
+
+    def _flush_text(self):
+        value = self._text()
+        if value:
+            style = self.styles.get(self.tag, self.styles["body"])
+            self.story.extend((Paragraph(escape(value), style), Spacer(1, 2 * mm)))
+        self.buffer = []
+        self.tag = None
+
+    def handle_starttag(self, tag, attrs):
+        attrs = dict(attrs)
+        if tag in ("style", "script", "title"):
+            self.skip += 1
+            return
+        if self.skip:
+            return
+        if tag == "table":
+            self._flush_text()
+            self.table = []
+            return
+        if tag == "tr" and self.table is not None:
+            self.row = []
+            return
+        if tag in ("td", "th") and self.row is not None:
+            self.cell = []
+            return
+        if tag in ("h1", "h2", "h3", "p"):
+            self._flush_text()
+            self.tag = tag
+            return
+        if tag in ("div", "header", "section") and self.tag is None:
+            self.tag = "p"
+            return
+        if tag == "img":
+            source = attrs.get("src", "")
+            marker = "data:image/png;base64,"
+            if source.startswith(marker):
+                try:
+                    raw = base64.b64decode(source[len(marker) :], validate=True)
+                    image = Image(BytesIO(raw), width=25 * mm, height=12 * mm, kind="proportional")
+                    self.story.extend((image, Spacer(1, 2 * mm)))
+                except (ValueError, TypeError):
+                    pass
+
+    def handle_endtag(self, tag):
+        if tag in ("style", "script", "title"):
+            self.skip = max(0, self.skip - 1)
+            return
+        if self.skip:
+            return
+        if tag in ("h1", "h2", "h3", "p") and self.tag == tag:
+            self._flush_text()
+            return
+        if tag in ("div", "header", "section") and self.tag == "p":
+            self._flush_text()
+            return
+        if tag in ("td", "th") and self.cell is not None and self.row is not None:
+            value = " ".join("".join(self.cell).split())
+            self.row.append(Paragraph(escape(value), self.styles["cell"]))
+            self.cell = None
+            return
+        if tag == "tr" and self.row is not None and self.table is not None:
+            if self.row:
+                self.table.append(self.row)
+            self.row = None
+            return
+        if tag == "table" and self.table is not None:
+            rows = self.table
+            self.table = None
+            if rows:
+                columns = max(len(row) for row in rows)
+                for row in rows:
+                    row.extend([""] * (columns - len(row)))
+                table = Table(rows, colWidths=[(174 / columns) * mm] * columns, repeatRows=1)
+                table.setStyle(TableStyle([
+                    ("GRID", (0, 0), (-1, -1), 0.35, colors.HexColor("#ccd5d0")),
+                    ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#eaf2ed")),
+                    ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                    ("LEFTPADDING", (0, 0), (-1, -1), 4),
+                    ("RIGHTPADDING", (0, 0), (-1, -1), 4),
+                    ("TOPPADDING", (0, 0), (-1, -1), 4),
+                    ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+                ]))
+                self.story.extend((table, Spacer(1, 4 * mm)))
+
+    def handle_data(self, data):
+        if self.skip:
+            return
+        if self.cell is not None:
+            self.cell.append(data)
+        elif self.tag:
+            self.buffer.append(data)
+        else:
+            self.buffer.append(data)
+
+
+def styled_v2_story(html, styles):
+    parser = V2PdfParser(styles)
+    parser.feed(html)
+    parser._flush_text()
+    return parser.story
+
+
 def render(snapshot, receipt=None):
     version = str(snapshot.get("versao") or LEGACY_VERSION)
     template = TEMPLATES.get(version, TEMPLATES[LEGACY_VERSION])
@@ -115,14 +249,28 @@ def make_pdf(html, signature_image=None, receipt_html=None):
     styles["BodyText"].leading = 14
     for name in ("Heading1", "Heading2", "Heading3"):
         styles[name].textColor = colors.HexColor("#004b31")
-    story = []
-    for heading, value in text_blocks(html):
-        style = styles[
-            {"h1": "Heading1", "h2": "Heading2", "h3": "Heading3"}.get(
-                heading, "BodyText"
-            )
-        ]
-        story.extend((Paragraph(escape(value), style), Spacer(1, 2 * mm)))
+    if "class=\"letterhead\"" in html or "class='letterhead'" in html:
+        v2_styles = {
+            "body": styles["BodyText"],
+            "h1": styles["Heading1"],
+            "h2": styles["Heading2"],
+            "h3": styles["Heading3"],
+            "cell": styles["BodyText"],
+        }
+        v2_styles["body"].fontSize = 9
+        v2_styles["body"].leading = 12
+        v2_styles["cell"].fontSize = 7.7
+        v2_styles["cell"].leading = 9.5
+        story = styled_v2_story(html, v2_styles)
+    else:
+        story = []
+        for heading, value in text_blocks(html):
+            style = styles[
+                {"h1": "Heading1", "h2": "Heading2", "h3": "Heading3"}.get(
+                    heading, "BodyText"
+                )
+            ]
+            story.extend((Paragraph(escape(value), style), Spacer(1, 2 * mm)))
 
     if receipt_html:
         story.append(PageBreak())
