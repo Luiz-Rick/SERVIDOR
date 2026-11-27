@@ -549,6 +549,9 @@ def preview(document_id):
             "id_locacao": doc["id_locacao"],
             "sha256_documento": doc["sha256_documento"],
             "nome_assinante": saved["nome"],
+            # The client preview must receive the immutable HTML snapshot so
+            # it can render the same institutional layout used by the PDF.
+            "html": saved["html"],
             "texto": "\n\n".join(value for _, value in text_blocks(saved["html"])),
             "aceite": CONSENT,
             "assinatura": latest(cur, document_id),
