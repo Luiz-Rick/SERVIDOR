@@ -157,16 +157,9 @@ class V2PdfParser(HTMLParser):
         if tag in ("div", "header", "section") and self.tag is None:
             self.tag = "p"
             return
-        if tag == "img":
-            source = attrs.get("src", "")
-            marker = "data:image/png;base64,"
-            if source.startswith(marker):
-                try:
-                    raw = base64.b64decode(source[len(marker) :], validate=True)
-                    image = Image(BytesIO(raw), width=25 * mm, height=12 * mm, kind="proportional")
-                    self.story.extend((image, Spacer(1, 2 * mm)))
-                except (ValueError, TypeError):
-                    pass
+        # Logos are drawn once by the page footer below.  Adding every HTML
+        # <img> here would duplicate the watermark and letterhead in the
+        # ReportLab fallback (the CSS-aware renderer handles them itself).
 
     def handle_endtag(self, tag):
         if tag in ("style", "script", "title"):
