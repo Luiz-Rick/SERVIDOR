@@ -259,8 +259,18 @@ def issue(rental_id):
         customer = cur.fetchone()
         if customer["status_cliente"] not in ("ATIVO", "APROVADO"):
             raise ApiError("Cadastro não aprovado.", 409)
+        # A idade é usada antes da montagem do snapshot. Sem esta validação,
+        # um cadastro antigo sem data de nascimento causava AttributeError
+        # (`None.year`) e a emissão terminava em HTTP 500, sem explicar o
+        # problema ao administrador.
+        birth = customer.get("data_nascimento")
+        if birth is None:
+            raise ApiError(
+                "O cadastro do cliente está sem data de nascimento. "
+                "Atualize o cadastro antes de emitir o contrato.",
+                409,
+            )
         today = utcnow().date()
-        birth = customer["data_nascimento"]
         if (
             today.year
             - birth.year
