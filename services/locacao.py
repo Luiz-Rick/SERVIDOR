@@ -361,7 +361,18 @@ def transition(id_locacao, status, data=None):
                 or utcnow() >= contrato["data_hora_devolucao_prevista"]
             ):
                 raise ApiError("Retirada fora do período contratado.", 409)
-            if moto["status_motocicleta"] in ("INATIVA", "MANUTENCAO", "LOCADA"):
+            # Reconcile the unit status before validating availability.  A
+            # previous interrupted transition can leave the materialized
+            # status as LOCADA even though this reservation is still the only
+            # active record; sync_moto derives it from the authoritative
+            # locacao/manutencao rows.
+            sync_moto(cur, moto["id_motocicleta"])
+            cur.execute(
+                "SELECT status_motocicleta FROM motocicleta WHERE id_motocicleta=%s FOR UPDATE",
+                (moto["id_motocicleta"],),
+            )
+            moto_status = cur.fetchone()["status_motocicleta"]
+            if moto_status in ("INATIVA", "MANUTENCAO", "LOCADA"):
                 raise ApiError("Motocicleta indisponível.", 409)
             cur.execute(
                 "SELECT status_cliente FROM cliente WHERE id_cliente=%s",
