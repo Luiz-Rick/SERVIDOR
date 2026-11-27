@@ -23,6 +23,11 @@ from reportlab.platypus import (
     TableStyle,
 )
 
+try:
+    from weasyprint import HTML as WeasyHTML
+except (ImportError, OSError):  # pragma: no cover - fallback for minimal installs
+    WeasyHTML = None
+
 LEGACY_VERSION = "locacao-v1-2026-11-23"
 VERSION = "2.0"
 BASE_DIR = Path(__file__).resolve().parents[1]
@@ -242,12 +247,28 @@ def _embedded_logo(html):
 
 
 def make_pdf(html, signature_image=None, receipt_html=None):
-    stream = BytesIO()
-    # The unsigned template includes this notice.  Once a receipt is being
-    # appended, keep the signed artifact unambiguous even if an older stored
-    # HTML copy used a slightly different surrounding whitespace.
     if receipt_html:
         html = html.replace("Documento apresentado para leitura. Ainda não assinado.", "")
+    # Version 2 is authored as a complete HTML/CSS document.  Use a CSS-aware
+    # renderer when available so the PDF matches the institutional template;
+    # keep the ReportLab renderer below as a safe fallback for minimal installs.
+    is_v2 = 'class="letterhead"' in html or "class='letterhead'" in html
+    if is_v2 and WeasyHTML is not None:
+        extras = []
+        if signature_image:
+            encoded = base64.b64encode(signature_image).decode()
+            extras.append(
+                '<h2>Assinatura eletrônica do cliente</h2>'
+                f'<img src="data:image/png;base64,{encoded}" '
+                'style="width:100mm;height:35mm;object-fit:contain;">'
+            )
+        if receipt_html:
+            extras.append(receipt_html)
+        if extras:
+            html = html.replace("</body>", "".join(extras) + "</body>")
+        return WeasyHTML(string=html, base_url=str(BASE_DIR)).write_pdf()
+
+    stream = BytesIO()
     styles = getSampleStyleSheet()
     styles["BodyText"].fontName = "Helvetica"
     styles["BodyText"].fontSize = 10
