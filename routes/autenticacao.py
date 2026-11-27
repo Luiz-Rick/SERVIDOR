@@ -685,6 +685,15 @@ def recuperar_senha():
                     error.provider_error,
                     getattr(g, "request_id", None),
                 )
+            except Exception as error:
+                # Provider adapters must fail closed and invalidate the token;
+                # a third-party/runtime exception must not become HTTP 500.
+                current_app.logger.error(
+                    "Falha de entrega do e-mail de recuperação: provider=resend "
+                    "exception_type=%s request_id=%s",
+                    type(error).__name__,
+                    getattr(g, "request_id", None),
+                )
         if not delivered and smtp_config:
             try:
                 _enviar_email_recuperacao_smtp(address, token, smtp_config)
