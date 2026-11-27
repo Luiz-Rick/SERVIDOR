@@ -68,7 +68,12 @@ def sync_moto(cursor, moto_id):
     if cursor.fetchone()["status_motocicleta"] == "INATIVA":
         return
     cursor.execute(
-        "SELECT 1 FROM manutencao WHERE id_motocicleta=%s AND status_manutencao IN ('AGENDADA','EM_ANDAMENTO') LIMIT 1",
+        """SELECT 1 FROM manutencao
+           WHERE id_motocicleta=%s
+             AND (status_manutencao='EM_ANDAMENTO'
+                  OR (status_manutencao='AGENDADA'
+                      AND data_inicio_manutencao <= UTC_TIMESTAMP()))
+           LIMIT 1""",
         (moto_id,),
     )
     status = "MANUTENCAO" if cursor.fetchone() else "DISPONIVEL"
