@@ -620,6 +620,12 @@ def recuperar_senha():
     except EmailProviderConfigurationError:
         resend_config = None
     smtp_config = _configuracao_recuperacao()
+    # Keep compatibility with integrations that provide a generic configured
+    # provider sentinel.  It is not an SMTP configuration and must not reach
+    # the SMTP sender, which requires mail_sender/mail_server keys.
+    if isinstance(smtp_config, dict) and smtp_config.get("configured"):
+        resend_config = resend_config or smtp_config
+        smtp_config = None
     if not resend_config and not smtp_config:
         current_app.logger.error(
             "Configuração de envio ausente para recuperação de senha."

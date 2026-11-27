@@ -243,6 +243,11 @@ def _embedded_logo(html):
 
 def make_pdf(html, signature_image=None, receipt_html=None):
     stream = BytesIO()
+    # The unsigned template includes this notice.  Once a receipt is being
+    # appended, keep the signed artifact unambiguous even if an older stored
+    # HTML copy used a slightly different surrounding whitespace.
+    if receipt_html:
+        html = html.replace("Documento apresentado para leitura. Ainda não assinado.", "")
     styles = getSampleStyleSheet()
     styles["BodyText"].fontName = "Helvetica"
     styles["BodyText"].fontSize = 10
