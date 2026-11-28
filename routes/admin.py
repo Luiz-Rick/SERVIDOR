@@ -400,8 +400,11 @@ def dashboard():
                JOIN cliente c ON c.id_cliente=l.id_cliente
                JOIN motocicleta m ON m.id_motocicleta=l.id_motocicleta
               WHERE p.status IN ('CONFIRMADO','ESTORNADO','CANCELADO')
-                AND COALESCE(p.confirmado_em,p.data_atualizacao,p.criado_em) >= DATE_FORMAT(CURRENT_DATE, '%%Y-%%m-01')
-              ORDER BY COALESCE(p.confirmado_em,p.data_atualizacao,p.criado_em) DESC
+                AND (CASE WHEN p.status='ESTORNADO' THEN p.data_atualizacao
+                          ELSE COALESCE(p.confirmado_em,p.data_atualizacao,p.criado_em) END)
+                    >= DATE_FORMAT(CURRENT_DATE, '%%Y-%%m-01')
+              ORDER BY (CASE WHEN p.status='ESTORNADO' THEN p.data_atualizacao
+                             ELSE COALESCE(p.confirmado_em,p.data_atualizacao,p.criado_em) END) DESC
               LIMIT 100"""
         )
         return jsonify(
