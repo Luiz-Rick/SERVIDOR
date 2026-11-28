@@ -2,6 +2,7 @@
 
 import hashlib
 import base64
+import os
 from html import escape
 from html.parser import HTMLParser
 from io import BytesIO
@@ -247,6 +248,10 @@ def make_pdf(html, signature_image=None, receipt_html=None):
     # renderer when available so the PDF matches the institutional template;
     # keep the ReportLab renderer below as a safe fallback for minimal installs.
     is_v2 = 'class="letterhead"' in html or "class='letterhead'" in html
+    if is_v2 and WeasyHTML is None and os.getenv("APP_ENV", "").lower() == "production":
+        raise RuntimeError(
+            "O renderizador HTML/CSS do contrato não está disponível em produção."
+        )
     if is_v2 and WeasyHTML is not None:
         extras = []
         if signature_image:
