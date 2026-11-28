@@ -6,7 +6,8 @@
 <h2>Quadro-resumo e identificação das partes</h2>
 <table>{% for titulo, valor in quadro %}<tr><th>{{ titulo }}</th><td>{{ valor }}</td></tr>{% endfor %}</table>
 <h2>Anexos e condições aceitas antes da contratação</h2>
-{% for titulo, valor in condicoes.items() %}<section><h3>{{ titulo }}</h3><p>{{ valor }}</p></section>{% endfor %}
+{% set condition_labels = {'vistoria': 'VISTORIA E ENTREGA', 'protecao': 'PROTEÇÃO E EXCLUSÕES', 'cancelamento': 'CANCELAMENTO', 'limite_territorial': 'LIMITE TERRITORIAL E CONDUTOR AUTORIZADO', 'quilometragem': 'FRANQUIA DE QUILOMETRAGEM', 'combustivel': 'COMBUSTÍVEL'} %}
+{% for titulo, valor in condicoes.items() %}<section><h3>{{ condition_labels.get(titulo, titulo) }}</h3><p>{{ valor }}</p></section>{% endfor %}
   <h2>1. OBJETO E DOCUMENTOS INTEGRANTES</h2>
   <p>1.1. O contrato tem por objeto a cessão temporária, onerosa e pessoal do uso do veículo de duas rodas identificado no Quadro-Resumo, acompanhada dos serviços de reserva, cadastro, atendimento, gestão contratual e processamento de pagamentos disponibilizados pela LOCADORA.</p>
   <p>1.2. Integram este instrumento: (i) o Quadro-Resumo; (ii) o Termo de Vistoria e Entrega; (iii) a tabela de preços e encargos aceita antes da contratação; (iv) a descrição da proteção contratada; e (v) o Aviso de Privacidade vigente na data da contratação. Em caso de divergência, prevalece a condição específica mais favorável ao LOCATÁRIO, observada a legislação aplicável.</p>

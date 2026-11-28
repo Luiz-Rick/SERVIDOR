@@ -630,9 +630,17 @@
     {% if condicoes %}
     <div style="margin-top: 10px;">
       <h2 class="clause-title">Anexos e Condições Aceitas Antes da Contratação</h2>
+      {% set condition_labels = {
+        'vistoria': 'VISTORIA E ENTREGA',
+        'protecao': 'PROTEÇÃO E EXCLUSÕES',
+        'cancelamento': 'CANCELAMENTO',
+        'limite_territorial': 'LIMITE TERRITORIAL E CONDUTOR AUTORIZADO',
+        'quilometragem': 'FRANQUIA DE QUILOMETRAGEM',
+        'combustivel': 'COMBUSTÍVEL'
+      } %}
       {% for titulo, valor in condicoes.items() %}
       <section class="condition-box">
-        <h3>{{ titulo }}</h3>
+        <h3>{{ condition_labels.get(titulo, titulo) }}</h3>
         <p>{{ valor }}</p>
       </section>
       {% endfor %}

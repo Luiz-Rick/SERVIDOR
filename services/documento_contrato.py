@@ -276,10 +276,13 @@ def make_pdf(html, signature_image=None, receipt_html=None):
             "h3": styles["Heading3"],
             "cell": styles["BodyText"],
         }
-        v2_styles["body"].fontSize = 9
-        v2_styles["body"].leading = 12
-        v2_styles["cell"].fontSize = 7.7
-        v2_styles["cell"].leading = 9.5
+        # Keep the fallback legible when the host cannot load WeasyPrint's
+        # native libraries.  These sizes are close to the CSS template and
+        # avoid the tiny, compressed text produced by the old fallback.
+        v2_styles["body"].fontSize = 10.5
+        v2_styles["body"].leading = 14
+        v2_styles["cell"].fontSize = 8.8
+        v2_styles["cell"].leading = 11
         story = styled_v2_story(html, v2_styles)
     else:
         story = []
