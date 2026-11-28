@@ -346,9 +346,10 @@ def solicitar_reembolso(id_locacao):
 
     try:
         # A versão do SDK utilizada pelo servidor não expõe ``payment().refund``.
-        # O endpoint oficial de pagamentos recebe o estorno como atualização do
-        # status da transação para ``refunded``.
-        resposta = _mp_sdk().payment().update(transacao, {"status": "refunded"})
+        # O endpoint oficial de estorno é um POST específico para a transação.
+        resposta = _mp_sdk().payment()._post(
+            uri=f"/v1/payments/{transacao}/refunds", data={}
+        )
     except Exception as error:
         raise ApiError("Não foi possível solicitar o reembolso ao Mercado Pago.", 502) from error
     if resposta.get("status") not in (200, 201):
