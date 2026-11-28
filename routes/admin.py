@@ -350,6 +350,19 @@ def dashboard():
                  COUNT(CASE WHEN status_motocicleta = 'MANUTENCAO' THEN 1 END) AS manutencao
                FROM motocicleta"""
         )
+        reservas = fetch_all(
+            """SELECT l.id_locacao,l.id_motocicleta,l.codigo_contrato,
+                      l.status_locacao,l.data_hora_inicio,
+                      l.data_hora_devolucao_prevista,
+                      c.nome_cliente,
+                      CONCAT(m.marca,' ',m.modelo) AS motocicleta
+               FROM locacao l
+               JOIN cliente c ON c.id_cliente=l.id_cliente
+               JOIN motocicleta m ON m.id_motocicleta=l.id_motocicleta
+              WHERE l.status_locacao IN ('RESERVA_PENDENTE','RESERVA_CONFIRMADA')
+              ORDER BY c.nome_cliente ASC,l.data_hora_inicio ASC
+              LIMIT 100"""
+        )
         vendedores = fetch_all(
             """
             SELECT id_funcionario AS id, nome_funcionario AS nome, email,
@@ -392,6 +405,7 @@ def dashboard():
                 "motos_reservadas": motos["reservadas"] or 0,
                 "motos_locadas": motos["locadas"] or 0,
                 "motos_manutencao": motos["manutencao"] or 0,
+                "reservas": reservas,
                 "vendedores": vendedores,
                 "proximas_devolucoes": proximas_devolucoes,
                 "vendas": vendas,

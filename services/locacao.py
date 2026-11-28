@@ -311,20 +311,23 @@ def listing(reservas=False):
     where = []
     params = []
     if g.identidade_jwt["tipo_usuario"] == "cliente":
-        where.append("id_cliente=%s")
+        where.append("locacao.id_cliente=%s")
         params.append(g.identidade_jwt["id"])
     if reservas:
         where.append(
-            "status_locacao IN ('RESERVA_PENDENTE','RESERVA_CONFIRMADA','CANCELADA')"
+            "locacao.status_locacao IN ('RESERVA_PENDENTE','RESERVA_CONFIRMADA','CANCELADA')"
         )
     filtro = " WHERE " + " AND ".join(where) if where else ""
     return fetch_all(
-        f"SELECT {COLUNAS}, EXISTS(SELECT 1 FROM contrato_documento d WHERE d.id_locacao=locacao.id_locacao) AS documento_emitido, "
+        f"SELECT {COLUNAS}, "
+        "(SELECT nome_cliente FROM cliente WHERE cliente.id_cliente=locacao.id_cliente) AS nome_cliente, "
+        "(SELECT CONCAT(marca,' ',modelo) FROM motocicleta WHERE motocicleta.id_motocicleta=locacao.id_motocicleta) AS motocicleta, "
+        "EXISTS(SELECT 1 FROM contrato_documento d WHERE d.id_locacao=locacao.id_locacao) AS documento_emitido, "
         "EXISTS(SELECT 1 FROM contrato_assinatura a JOIN contrato_documento d2 ON d2.id_documento=a.id_documento WHERE d2.id_locacao=locacao.id_locacao AND a.status='ASSINADO') AS contrato_assinado, "
         "COALESCE((SELECT p.status FROM pagamento p WHERE p.id_locacao=locacao.id_locacao "
         "ORDER BY p.id_pagamento DESC LIMIT 1),'SEM_PAGAMENTO') AS status_pagamento FROM locacao"
         + filtro
-        + " ORDER BY id_locacao DESC LIMIT 500",
+        + " ORDER BY locacao.id_locacao DESC LIMIT 500",
         tuple(params),
     )
 
