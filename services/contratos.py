@@ -58,6 +58,14 @@ CONDITION_FIELDS = (
     "quilometragem",
     "combustivel",
 )
+CONDITION_LABELS = {
+    "vistoria": "VISTORIA E ENTREGA",
+    "protecao": "PROTEÇÃO E EXCLUSÕES",
+    "cancelamento": "CANCELAMENTO",
+    "limite_territorial": "LIMITE TERRITORIAL E CONDUTOR AUTORIZADO",
+    "quilometragem": "FRANQUIA DE QUILOMETRAGEM",
+    "combustivel": "COMBUSTÍVEL",
+}
 CONSENT = "Li e aceito o contrato identificado pelo hash apresentado e autorizo o registro da selfie e da localização para autenticação e comprovação do aceite, conforme o aviso de privacidade apresentado."
 
 
@@ -457,10 +465,13 @@ def issue(rental_id):
             ),
         ]
         conditions = {
-            **details["condicoes"],
+            CONDITION_LABELS.get(key, key): value
+            for key, value in details["condicoes"].items()
+        }
+        conditions.update({
             "Aviso de privacidade": issuer["aviso_privacidade"],
             "Retenção das evidências": issuer["prazo_retencao"],
-        }
+        })
         logo_url = logo_data_uri()
         structured_issuer = {
             **issuer,
