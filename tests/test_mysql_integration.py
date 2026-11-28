@@ -687,10 +687,20 @@ class MySQLIntegrationTests(unittest.TestCase):
         self.call("get", "/funcionarios", headers=self.staff_headers, status=403)
 
     def test_23_dashboard_fila_e_inativacao_preservam_historico(self):
+        antes = fetch_one(
+            """SELECT
+                 COUNT(CASE WHEN status_motocicleta <> 'INATIVA' THEN 1 END) AS total,
+                 COUNT(CASE WHEN status_motocicleta = 'DISPONIVEL' THEN 1 END) AS disponiveis
+               FROM motocicleta"""
+        )
         self.fleet()
         dashboard = self.call("get", "/admin/dashboard")
-        self.assertEqual(dashboard["motos_cadastradas"], 1)
-        self.assertEqual(dashboard["motos_disponiveis"], 1)
+        self.assertEqual(
+            dashboard["motos_cadastradas"], (antes["total"] or 0) + 1
+        )
+        self.assertEqual(
+            dashboard["motos_disponiveis"], (antes["disponiveis"] or 0) + 1
+        )
         self.assertEqual(dashboard["motos_reservadas"], 0)
         self.assertEqual(dashboard["motos_locadas"], 0)
         pending = self.new_customer("PENDENTE")
