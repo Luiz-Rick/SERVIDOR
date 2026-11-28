@@ -341,6 +341,13 @@ def dashboard():
             LEFT JOIN pagamento p ON p.id_locacao=l.id_locacao
             """
         )
+        reembolsos = fetch_one(
+            """SELECT COUNT(*) AS quantidade,
+                      COALESCE(SUM(p.valor),0) AS total
+                 FROM pagamento p
+                WHERE p.status='ESTORNADO'
+                  AND p.data_atualizacao >= DATE_FORMAT(CURRENT_DATE, '%%Y-%%m-01')"""
+        )
         motos = fetch_one(
             """SELECT
                  COUNT(CASE WHEN status_motocicleta <> 'INATIVA' THEN 1 END) AS total,
@@ -384,6 +391,7 @@ def dashboard():
         vendas = fetch_all(
             """SELECT p.id_pagamento,p.id_locacao,p.valor,p.forma_pagamento,
                       p.status,p.confirmado_em AS data_venda,
+                      p.data_atualizacao AS data_reembolso,
                       l.codigo_contrato,c.nome_cliente AS cliente,
                       CONCAT(m.marca,' ',m.modelo) AS motocicleta,
                       p.descricao
@@ -400,6 +408,8 @@ def dashboard():
             {
                 "vendas_mes": metricas["vendas_mes"] or 0,
                 "receita_mes": float(metricas["receita_mes"] or 0),
+                "devolucoes_mes": reembolsos["quantidade"] or 0,
+                "devolvido_mes": float(reembolsos["total"] or 0),
                 "motos_cadastradas": motos["total"] or 0,
                 "motos_disponiveis": motos["disponiveis"] or 0,
                 "motos_reservadas": motos["reservadas"] or 0,

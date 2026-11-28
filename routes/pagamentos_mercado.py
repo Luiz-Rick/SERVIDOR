@@ -1,6 +1,7 @@
 import hashlib
 import hmac
 import os
+from datetime import timedelta
 from decimal import Decimal
 
 import mercadopago
@@ -329,10 +330,16 @@ def solicitar_reembolso(id_locacao):
             and pagamento["id_cliente"] != g.identidade_jwt["id"]
         ):
             raise ApiError("Pagamento não encontrado.", 404)
-        if pagamento["status_locacao"] in ("CANCELADA", "FINALIZADA"):
-            raise ApiError("Esta locação já foi encerrada.", 409)
-        if utcnow() >= pagamento["data_hora_devolucao_prevista"]:
-            raise ApiError("O prazo para solicitar reembolso terminou.", 409)
+        if pagamento["status_locacao"] != "RESERVA_CONFIRMADA":
+            raise ApiError(
+                "O reembolso só está disponível antes da retirada da motocicleta.",
+                409,
+            )
+        confirmado_em = pagamento.get("confirmado_em")
+        if confirmado_em is None:
+            raise ApiError("A confirmação do pagamento ainda não foi registrada.", 409)
+        if utcnow() >= confirmado_em + timedelta(days=7):
+            raise ApiError("O prazo de 7 dias para solicitar reembolso terminou.", 409)
         transacao = pagamento.get("codigo_transacao")
         if not transacao:
             raise ApiError("O pagamento não possui transação externa.", 409)
