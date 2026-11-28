@@ -22,6 +22,7 @@ from reportlab.platypus import (
     Table,
     TableStyle,
 )
+from pypdf import PdfReader, PdfWriter
 
 try:
     from weasyprint import HTML as WeasyHTML
@@ -344,3 +345,21 @@ def make_pdf(html, signature_image=None, receipt_html=None):
         author="LocaJá",
     ).build(story, onFirstPage=footer, onLaterPages=footer)
     return stream.getvalue()
+
+
+def append_signature_receipt(original_pdf, signature_image, receipt_html):
+    """Append proof pages without rendering the accepted contract again.
+
+    The original PDF is the artifact shown to and downloaded by the customer.
+    Copying its pages into the signed file preserves their content and layout;
+    only the signature/receipt pages are generated after them.
+    """
+    appendix_pdf = make_pdf(receipt_html, signature_image=signature_image)
+    writer = PdfWriter()
+    for source in (original_pdf, appendix_pdf):
+        reader = PdfReader(BytesIO(source))
+        for page in reader.pages:
+            writer.add_page(page)
+    output = BytesIO()
+    writer.write(output)
+    return output.getvalue()

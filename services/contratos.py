@@ -20,6 +20,7 @@ from database import transaction
 from services.documento_contrato import (
     SOURCE_SHA256,
     VERSION,
+    append_signature_receipt,
     logo_data_uri,
     make_pdf,
     render,
@@ -870,19 +871,17 @@ def review(signature_id, data):
                 "Código de verificação": code,
                 "Hash SHA-256 da evidência facial": evidence["sha256_foto"],
             }
-            # Preserva o HTML exato apresentado; não reaplica template que possa ter mudado.
+            # Preserva as páginas exatas do PDF apresentado; não reaplica o
+            # template nem o renderizador ao concluir a assinatura.
             from html import escape
 
             receipt_html = "<h2>Recibo de assinatura eletrônica</h2>" + "".join(
                 f"<p>{escape(str(k))}: {escape(str(v))}</p>" for k, v in receipt.items()
             )
-            accepted_html = saved["html"].replace(
-                "<p>Documento apresentado para leitura. Ainda não assinado.</p>", ""
-            )
-            final_pdf = make_pdf(
-                accepted_html,
-                signature_image=handwritten,
-                receipt_html=receipt_html,
+            final_pdf = append_signature_receipt(
+                base64.b64decode(saved["pdf"]),
+                handwritten,
+                receipt_html,
             )
             manifest = signed_manifest(
                 {

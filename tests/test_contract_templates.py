@@ -13,6 +13,7 @@ sys.path.insert(0, str(ROOT))
 from services.documento_contrato import (
     LEGACY_VERSION,
     VERSION,
+    append_signature_receipt,
     logo_data_uri,
     make_pdf,
     render,
@@ -108,6 +109,21 @@ class ContractTemplateTests(unittest.TestCase):
         self.assertIn("CHASSI123", text)
         self.assertIn("Assinatura Eletrônica e Evidências", text)
         self.assertTrue(any("/XObject" in page["/Resources"] for page in pdf.pages))
+
+        original = make_pdf(html)
+        signed = append_signature_receipt(
+            original,
+            None,
+            "<h2>Recibo de assinatura eletrônica</h2><p>Cliente: Cliente Teste</p>",
+        )
+        original_reader = PdfReader(BytesIO(original))
+        signed_reader = PdfReader(BytesIO(signed))
+        self.assertGreater(len(signed_reader.pages), len(original_reader.pages))
+        for index, page in enumerate(original_reader.pages):
+            self.assertEqual(
+                page.get_contents().get_data(),
+                signed_reader.pages[index].get_contents().get_data(),
+            )
 
 
 if __name__ == "__main__":
