@@ -117,6 +117,9 @@ def period(data):
 
 def create(data):
     inicio, fim = period(data)
+    forma_garantia = data.get("forma_garantia_caucao", "CARTAO_CREDITO")
+    if forma_garantia not in ("PIX", "CARTAO_CREDITO", "DINHEIRO", "BOLETO"):
+        raise ApiError("Forma de pagamento inválida.")
     identidade = g.identidade_jwt
     cliente_id = (
         identidade["id"]
@@ -264,8 +267,9 @@ def create(data):
         cur.execute(
             """INSERT INTO locacao (codigo_contrato,id_cliente,id_motocicleta,
           id_funcionario_abertura,id_anuncio,data_hora_inicio,data_hora_devolucao_prevista,
-          valor_diaria_contratada,quantidade_diarias,valor_base_locacao,valor_franquia_contratada)
-          VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+          valor_diaria_contratada,quantidade_diarias,valor_base_locacao,valor_franquia_contratada,
+          forma_garantia_caucao)
+          VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
             (
                 code,
                 cliente_id,
@@ -280,6 +284,7 @@ def create(data):
                 dias,
                 total,
                 moto["valor_franquia_padrao"],
+                forma_garantia,
             ),
         )
         locacao_id = cur.lastrowid

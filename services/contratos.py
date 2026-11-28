@@ -8,6 +8,7 @@ import secrets
 import unicodedata
 import uuid
 from datetime import timedelta
+from decimal import Decimal, ROUND_HALF_UP
 from io import BytesIO
 
 from flask import g, request
@@ -85,6 +86,47 @@ def currency(value):
     if value is None:
         return "—"
     return f"R$ {value:,.2f}".replace(",", "_").replace(".", ",").replace("_", ".")
+
+
+def amount_words(value):
+    """Render a Brazilian-real amount in Portuguese for the contract."""
+    try:
+        amount = Decimal(str(value)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    except (ArithmeticError, TypeError, ValueError):
+        return "—"
+    units = ("zero", "um", "dois", "três", "quatro", "cinco", "seis", "sete", "oito", "nove")
+    teens = ("dez", "onze", "doze", "treze", "quatorze", "quinze", "dezesseis", "dezessete", "dezoito", "dezenove")
+    tens = ("", "", "vinte", "trinta", "quarenta", "cinquenta", "sessenta", "setenta", "oitenta", "noventa")
+    hundreds = ("", "cento", "duzentos", "trezentos", "quatrocentos", "quinhentos", "seiscentos", "setecentos", "oitocentos", "novecentos")
+
+    def under_thousand(number):
+        if number < 10:
+            return units[number]
+        if number < 20:
+            return teens[number - 10]
+        if number < 100:
+            return tens[number // 10] + (f" e {units[number % 10]}" if number % 10 else "")
+        if number == 100:
+            return "cem"
+        return hundreds[number // 100] + (f" e {under_thousand(number % 100)}" if number % 100 else "")
+
+    def integer_words(number):
+        if number < 1000:
+            return under_thousand(number)
+        groups = []
+        thousands, remainder = divmod(number, 1000)
+        if thousands:
+            groups.append("mil" if thousands == 1 else f"{under_thousand(thousands)} mil")
+        if remainder:
+            groups.append(under_thousand(remainder))
+        return " e ".join(groups)
+
+    integer = int(amount)
+    cents = int((amount - integer) * 100)
+    result = f"{integer_words(integer)} real" if integer == 1 else f"{integer_words(integer)} reais"
+    if cents:
+        result += f" e {under_thousand(cents)} centavo" + ("" if cents == 1 else "s")
+    return result.capitalize()
 
 
 def identifier(value):
@@ -472,16 +514,18 @@ def issue(rental_id):
             "hora_retirada": time_br(rental.get("data_hora_inicio")),
             "data_devolucao_prevista": date_br(rental.get("data_hora_devolucao_prevista")),
             "hora_devolucao_prevista": time_br(rental.get("data_hora_devolucao_prevista")),
-            "local_retirada": "—",
-            "local_devolucao": "—",
+            "local_retirada": fallback(issuer.get("endereco") or "João Pessoa/PB"),
+            "local_devolucao": fallback(issuer.get("endereco") or "João Pessoa/PB"),
             "quantidade_diarias": fallback(rental.get("quantidade_diarias")),
             "valor_diaria": currency(rental.get("valor_diaria_contratada")),
             "modalidade_protecao": fallback(details["condicoes"].get("protecao")),
             "franquia_km": fallback(details["condicoes"].get("quilometragem")),
             "valor_caucao": currency(rental.get("valor_caucao")),
             "valor_total": currency(rental.get("valor_total_final")),
-            "valor_total_extenso": "—",
-            "forma_pagamento": fallback(payment.get("forma_pagamento")),
+            "valor_total_extenso": amount_words(rental.get("valor_total_final")),
+            "forma_pagamento": fallback(
+                payment.get("forma_pagamento") or rental.get("forma_garantia_caucao")
+            ),
         }
         snapshot = {
             "emitente": structured_issuer,
