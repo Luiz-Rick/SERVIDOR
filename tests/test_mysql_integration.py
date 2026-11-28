@@ -687,7 +687,12 @@ class MySQLIntegrationTests(unittest.TestCase):
         self.call("get", "/funcionarios", headers=self.staff_headers, status=403)
 
     def test_23_dashboard_fila_e_inativacao_preservam_historico(self):
-        self.call("get", "/admin/dashboard")
+        self.fleet()
+        dashboard = self.call("get", "/admin/dashboard")
+        self.assertEqual(dashboard["motos_cadastradas"], 1)
+        self.assertEqual(dashboard["motos_disponiveis"], 1)
+        self.assertEqual(dashboard["motos_reservadas"], 0)
+        self.assertEqual(dashboard["motos_locadas"], 0)
         pending = self.new_customer("PENDENTE")
         self.assertTrue(
             any(
@@ -723,6 +728,13 @@ class MySQLIntegrationTests(unittest.TestCase):
         result = self.client.get(f"/catalogo-motos/{self.tag}/disponibilidade?" + query)
         self.assertEqual(result.status_code, 200, result.text)
         self.assertEqual(result.json, {"disponiveis": 1})
+        anuncio = next(
+            row
+            for row in self.call("get", "/catalogo-motos")["anuncios"]
+            if row["id"] == self.tag
+        )
+        self.assertEqual(anuncio["quantidadeTotal"], 1)
+        self.assertEqual(anuncio["quantidadeDisponivel"], 1)
         self.call("post", "/reservas", self.payload(), self.customer_headers, 201)
         self.assertEqual(
             self.client.get(
@@ -730,6 +742,13 @@ class MySQLIntegrationTests(unittest.TestCase):
             ).json,
             {"disponiveis": 0},
         )
+        anuncio = next(
+            row
+            for row in self.call("get", "/catalogo-motos")["anuncios"]
+            if row["id"] == self.tag
+        )
+        self.assertEqual(anuncio["quantidadeDisponivel"], 0)
+        self.assertEqual(anuncio["quantidadeReservada"], 1)
 
     def test_26_falha_apos_insert_reserva_faz_rollback_completo(self):
         moto = self.fleet()

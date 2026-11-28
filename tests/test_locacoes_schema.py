@@ -77,3 +77,5 @@ class LocacaoContractTests(unittest.TestCase):
         self.assertEqual(
             response.json["anuncios"][0]["descricao"], "Descricao completa"
         )
+        self.assertEqual(response.json["anuncios"][0]["quantidadeTotal"], 0)
+        self.assertEqual(response.json["anuncios"][0]["quantidadeDisponivel"], 0)

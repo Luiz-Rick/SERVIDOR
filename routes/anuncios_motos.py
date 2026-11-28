@@ -30,6 +30,11 @@ def _serializar(row):
         "ativo": bool(row["ativo"]),
         "id_modelo": row["id_modelo"],
         "fotos": json.loads(row["fotos_json"] or "[]"),
+        "quantidadeTotal": int(row.get("quantidade_total") or 0),
+        "quantidadeDisponivel": int(row.get("quantidade_disponivel") or 0),
+        "quantidadeReservada": int(row.get("quantidade_reservada") or 0),
+        "quantidadeLocada": int(row.get("quantidade_locada") or 0),
+        "quantidadeManutencao": int(row.get("quantidade_manutencao") or 0),
     }
 
 
@@ -43,7 +48,24 @@ def listar_anuncios():
         if not ids:
             return jsonify(anuncios=[])
         cur.execute(
-            "SELECT * FROM anuncio_moto WHERE id_anuncio IN ("
+            """SELECT a.*,
+                      COALESCE(f.quantidade_total,0) AS quantidade_total,
+                      COALESCE(f.quantidade_disponivel,0) AS quantidade_disponivel,
+                      COALESCE(f.quantidade_reservada,0) AS quantidade_reservada,
+                      COALESCE(f.quantidade_locada,0) AS quantidade_locada,
+                      COALESCE(f.quantidade_manutencao,0) AS quantidade_manutencao
+                 FROM anuncio_moto a
+                 LEFT JOIN (
+                   SELECT id_modelo,
+                          COUNT(CASE WHEN status_motocicleta <> 'INATIVA' THEN 1 END) AS quantidade_total,
+                          COUNT(CASE WHEN status_motocicleta = 'DISPONIVEL' THEN 1 END) AS quantidade_disponivel,
+                          COUNT(CASE WHEN status_motocicleta = 'RESERVADA' THEN 1 END) AS quantidade_reservada,
+                          COUNT(CASE WHEN status_motocicleta = 'LOCADA' THEN 1 END) AS quantidade_locada,
+                          COUNT(CASE WHEN status_motocicleta = 'MANUTENCAO' THEN 1 END) AS quantidade_manutencao
+                     FROM motocicleta
+                    GROUP BY id_modelo
+                 ) f ON f.id_modelo=a.id_modelo
+                WHERE a.id_anuncio IN ("""
             + ",".join(["%s"] * len(ids))
             + ")",
             ids,

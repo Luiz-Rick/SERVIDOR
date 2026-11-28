@@ -342,8 +342,13 @@ def dashboard():
             """
         )
         motos = fetch_one(
-            "SELECT COUNT(*) AS total FROM motocicleta "
-            "WHERE status_motocicleta <> 'INATIVA'"
+            """SELECT
+                 COUNT(CASE WHEN status_motocicleta <> 'INATIVA' THEN 1 END) AS total,
+                 COUNT(CASE WHEN status_motocicleta = 'DISPONIVEL' THEN 1 END) AS disponiveis,
+                 COUNT(CASE WHEN status_motocicleta = 'RESERVADA' THEN 1 END) AS reservadas,
+                 COUNT(CASE WHEN status_motocicleta = 'LOCADA' THEN 1 END) AS locadas,
+                 COUNT(CASE WHEN status_motocicleta = 'MANUTENCAO' THEN 1 END) AS manutencao
+               FROM motocicleta"""
         )
         vendedores = fetch_all(
             """
@@ -383,6 +388,10 @@ def dashboard():
                 "vendas_mes": metricas["vendas_mes"] or 0,
                 "receita_mes": float(metricas["receita_mes"] or 0),
                 "motos_cadastradas": motos["total"] or 0,
+                "motos_disponiveis": motos["disponiveis"] or 0,
+                "motos_reservadas": motos["reservadas"] or 0,
+                "motos_locadas": motos["locadas"] or 0,
+                "motos_manutencao": motos["manutencao"] or 0,
                 "vendedores": vendedores,
                 "proximas_devolucoes": proximas_devolucoes,
                 "vendas": vendas,
