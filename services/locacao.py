@@ -118,7 +118,7 @@ def period(data):
 def create(data):
     inicio, fim = period(data)
     forma_garantia = data.get("forma_garantia_caucao", "CARTAO_CREDITO")
-    if forma_garantia not in ("PIX", "CARTAO_CREDITO", "DINHEIRO", "BOLETO"):
+    if forma_garantia not in ("PIX", "CARTAO_CREDITO"):
         raise ApiError("Forma de pagamento inválida.")
     identidade = g.identidade_jwt
     cliente_id = (

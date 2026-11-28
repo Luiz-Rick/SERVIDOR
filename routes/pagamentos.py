@@ -38,7 +38,7 @@ def criar_pagamento():
     id = integer(data.get("id_locacao"), "id_locacao")
     valor = money(data.get("valor"), minimum=money("0.01"))
     forma = data.get("forma_pagamento")
-    if forma not in ("PIX", "CARTAO_CREDITO", "DINHEIRO", "BOLETO"):
+    if forma not in ("PIX", "CARTAO_CREDITO"):
         raise ApiError("Forma de pagamento inválida.")
     chave = text(
         request.headers.get("Idempotency-Key", data.get("chave_idempotencia")),

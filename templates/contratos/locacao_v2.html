@@ -536,6 +536,7 @@
 
     <!-- BLOCO 3: PERÍODO DA LOCAÇÃO, HORÁRIOS E VALORES/RECIBO -->
     {% set fp = (locacao.forma_pagamento | default('') | lower) if locacao is defined else '' %}
+    {% set forma_pagamento_label = 'Cartão de Crédito' if 'credito' in fp or 'crédito' in fp else ('PIX' if 'pix' in fp else (locacao.forma_pagamento | default('—') if locacao is defined else '—')) %}
     <div class="form-section">
       <h2 class="form-section-title">3. Período, Horários, Valores e Forma de Pagamento</h2>
       <table class="form-grid">
@@ -598,14 +599,7 @@
           </td>
           <td colspan="2">
             <span class="field-label">Forma de Pagamento</span>
-            <div class="checkbox-row">
-              <span class="chk">{% if 'credito' in fp or 'crédito' in fp %}☑{% else %}☐{% endif %} Cartão de Crédito</span>
-              <span class="chk">{% if 'pix' in fp %}☑{% else %}☐{% endif %} PIX</span>
-              <span class="chk">{% if 'debito' in fp or 'débito' in fp %}☑{% else %}☐{% endif %} Débito</span>
-              <span class="chk">{% if 'transfer' in fp %}☑{% else %}☐{% endif %} Transferência</span>
-              <span class="chk">{% if 'dinheiro' in fp %}☑{% else %}☐{% endif %} Dinheiro</span>
-              <span class="chk">{% if 'boleto' in fp %}☑{% else %}☐{% endif %} Boleto</span>
-            </div>
+            <span class="field-value"><strong>{{ forma_pagamento_label }}</strong></span>
           </td>
         </tr>
       </table>
