@@ -231,11 +231,30 @@ def _enviar_email_cadastro(email, configuracao):
         servidor.send_message(mensagem)
 
 
+def _enviar_email_cadastro_gmail(email, configuracao):
+    send_gmail_email(
+        configuracao,
+        recipient=email,
+        subject="Cadastro recebido - Loca Já",
+        text=(
+            "Olá!\n\n"
+            "Recebemos seu cadastro no Loca Já e ele foi enviado para análise "
+            "da nossa equipe. Você receberá um novo e-mail quando a conta for "
+            "aprovada.\n\n"
+            "Obrigado por escolher o Loca Já."
+        ),
+    )
+
+
 def _agendar_email_cadastro(email):
-    configuracao = _configuracao_recuperacao()
-    if configuracao is None:
+    try:
+        configuracao_gmail = get_gmail_config()
+    except EmailProviderConfigurationError:
+        configuracao_gmail = None
+    configuracao_smtp = None if configuracao_gmail else _configuracao_recuperacao()
+    if configuracao_gmail is None and configuracao_smtp is None:
         current_app.logger.warning(
-            "Cadastro recebido sem SMTP configurado; e-mail não enviado"
+            "Cadastro recebido sem provedor de e-mail configurado; e-mail não enviado"
         )
         return
 
@@ -244,7 +263,10 @@ def _agendar_email_cadastro(email):
     def enviar():
         with app.app_context():
             try:
-                _enviar_email_cadastro(email, configuracao)
+                if configuracao_gmail:
+                    _enviar_email_cadastro_gmail(email, configuracao_gmail)
+                else:
+                    _enviar_email_cadastro(email, configuracao_smtp)
             except Exception:
                 app.logger.exception(
                     "Falha ao enviar confirmação de cadastro para %s", email
@@ -276,11 +298,30 @@ def _enviar_email_aprovacao(nome, email, configuracao):
         servidor.send_message(mensagem)
 
 
+def _enviar_email_aprovacao_gmail(nome, email, configuracao):
+    send_gmail_email(
+        configuracao,
+        recipient=email,
+        subject="Bem-vindo ao Loca Já: cadastro aprovado",
+        text=(
+            f"Olá, {nome}!\n\n"
+            "Seu cadastro no Loca Já foi aprovado pela nossa equipe.\n"
+            "Agora você já pode acessar sua conta usando o e-mail e a senha "
+            "informados no cadastro.\n\n"
+            "Bem-vindo ao Loca Já e obrigado por escolher a nossa plataforma."
+        ),
+    )
+
+
 def _agendar_email_aprovacao(nome, email):
-    configuracao = _configuracao_recuperacao()
-    if configuracao is None:
+    try:
+        configuracao_gmail = get_gmail_config()
+    except EmailProviderConfigurationError:
+        configuracao_gmail = None
+    configuracao_smtp = None if configuracao_gmail else _configuracao_recuperacao()
+    if configuracao_gmail is None and configuracao_smtp is None:
         current_app.logger.warning(
-            "Cadastro aprovado sem SMTP configurado; e-mail não enviado"
+            "Cadastro aprovado sem provedor de e-mail configurado; e-mail não enviado"
         )
         return
 
@@ -289,7 +330,10 @@ def _agendar_email_aprovacao(nome, email):
     def enviar():
         with app.app_context():
             try:
-                _enviar_email_aprovacao(nome, email, configuracao)
+                if configuracao_gmail:
+                    _enviar_email_aprovacao_gmail(nome, email, configuracao_gmail)
+                else:
+                    _enviar_email_aprovacao(nome, email, configuracao_smtp)
             except Exception:
                 app.logger.exception(
                     "Falha ao enviar aprovação do cadastro para %s", email
