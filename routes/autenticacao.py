@@ -31,6 +31,8 @@ from services.email_provider import (
     EmailProviderConfigurationError,
     EmailProviderError,
     get_resend_config,
+    get_gmail_config,
+    send_gmail_email,
     send_email,
 )
 
@@ -153,6 +155,20 @@ def _hash_token_recuperacao(token):
 
 def _enviar_email_recuperacao(email, token, configuracao):
     send_email(
+        configuracao,
+        recipient=email,
+        subject="Recuperação de senha",
+        text=(
+            "Use o código de 6 dígitos abaixo no aplicativo Loca Já para redefinir "
+            "sua senha. Ele expira em 15 minutos e só pode ser utilizado uma vez.\n\n"
+            f"{token}\n\n"
+            "Se você não solicitou esta alteração, ignore esta mensagem."
+        ),
+    )
+
+
+def _enviar_email_recuperacao_gmail(email, token, configuracao):
+    send_gmail_email(
         configuracao,
         recipient=email,
         subject="Recuperação de senha",
@@ -616,6 +632,10 @@ def recuperar_senha():
     data = body()
     address = validate_email(data.get("email"))
     try:
+        gmail_config = get_gmail_config()
+    except EmailProviderConfigurationError:
+        gmail_config = None
+    try:
         resend_config = get_resend_config()
     except EmailProviderConfigurationError:
         resend_config = None
@@ -626,7 +646,7 @@ def recuperar_senha():
     if isinstance(smtp_config, dict) and smtp_config.get("configured"):
         resend_config = resend_config or smtp_config
         smtp_config = None
-    if not resend_config and not smtp_config:
+    if not gmail_config and not resend_config and not smtp_config:
         current_app.logger.error(
             "Configuração de envio ausente para recuperação de senha."
         )
@@ -669,7 +689,32 @@ def recuperar_senha():
                 )
     if token:
         delivered = False
-        if resend_config:
+        if gmail_config:
+            try:
+                _enviar_email_recuperacao_gmail(address, token, gmail_config)
+                delivered = True
+                current_app.logger.info(
+                    "E-mail de recuperação enviado pela Gmail API: request_id=%s",
+                    getattr(g, "request_id", None),
+                )
+            except EmailProviderError as error:
+                current_app.logger.error(
+                    "Falha de entrega do e-mail de recuperação: provider=gmail_api "
+                    "exception_type=%s phase=%s http_status=%s errno=%s request_id=%s",
+                    error.exception_type,
+                    error.phase,
+                    error.http_status,
+                    error.errno,
+                    getattr(g, "request_id", None),
+                )
+            except Exception as error:
+                current_app.logger.error(
+                    "Falha de entrega do e-mail de recuperação: provider=gmail_api "
+                    "exception_type=%s request_id=%s",
+                    type(error).__name__,
+                    getattr(g, "request_id", None),
+                )
+        if not delivered and resend_config:
             try:
                 _enviar_email_recuperacao(address, token, resend_config)
                 delivered = True

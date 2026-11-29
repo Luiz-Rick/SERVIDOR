@@ -1,10 +1,15 @@
 import json
 import os
+import base64
+from email.message import EmailMessage
+from urllib.parse import urlencode
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 
 _RESEND_EMAILS_URL = "https://api.resend.com/emails"
+_GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token"
+_GMAIL_SEND_URL = "https://gmail.googleapis.com/gmail/v1/users/me/messages/send"
 _REQUEST_TIMEOUT_SECONDS = 10
 _EMAIL_PHASES = {"prepare_request", "request", "http_response"}
 _PROVIDER_ERROR_NAMES = {
@@ -61,6 +66,83 @@ def get_resend_config():
         "from_email": from_email,
         "reply_to": reply_to or None,
     }
+
+
+def get_gmail_config():
+    """Return Gmail OAuth configuration, or None when it is not configured."""
+    sender = (os.getenv("GMAIL_SENDER_EMAIL") or "").strip()
+    client_id = (os.getenv("GMAIL_CLIENT_ID") or "").strip()
+    client_secret = (os.getenv("GMAIL_CLIENT_SECRET") or "").strip()
+    refresh_token = (os.getenv("GMAIL_REFRESH_TOKEN") or "").strip()
+    if not any((sender, client_id, client_secret, refresh_token)):
+        return None
+    if not all((sender, client_id, client_secret, refresh_token)):
+        raise EmailProviderConfigurationError(
+            "Gmail sender and OAuth credentials must be configured."
+        )
+    return {
+        "sender": sender,
+        "client_id": client_id,
+        "client_secret": client_secret,
+        "refresh_token": refresh_token,
+    }
+
+
+def send_gmail_email(config, recipient, subject, text):
+    """Send a plain-text message through Gmail API over HTTPS."""
+    phase = "prepare_request"
+    try:
+        token_data = urlencode(
+            {
+                "client_id": config["client_id"],
+                "client_secret": config["client_secret"],
+                "refresh_token": config["refresh_token"],
+                "grant_type": "refresh_token",
+            }
+        ).encode("ascii")
+        token_request = Request(
+            _GOOGLE_TOKEN_URL,
+            data=token_data,
+            headers={"Content-Type": "application/x-www-form-urlencoded"},
+            method="POST",
+        )
+        phase = "request"
+        with urlopen(token_request, timeout=_REQUEST_TIMEOUT_SECONDS) as response:
+            token_body = json.loads(response.read().decode("utf-8"))
+        access_token = token_body.get("access_token")
+        if not isinstance(access_token, str) or not access_token:
+            raise EmailProviderError("http_response", "InvalidOAuthResponse")
+
+        message = EmailMessage()
+        message["From"] = f"LocaJá <{config['sender']}>"
+        message["To"] = recipient
+        message["Subject"] = subject
+        message.set_content(text)
+        raw = base64.urlsafe_b64encode(message.as_bytes()).decode("ascii").rstrip("=")
+        request = Request(
+            _GMAIL_SEND_URL,
+            data=json.dumps({"raw": raw}).encode("utf-8"),
+            headers={
+                "Authorization": f"Bearer {access_token}",
+                "Content-Type": "application/json",
+            },
+            method="POST",
+        )
+        phase = "request"
+        with urlopen(request, timeout=_REQUEST_TIMEOUT_SECONDS) as response:
+            status = response.status
+        if not 200 <= status < 300:
+            raise EmailProviderError("http_response", "UnexpectedHTTPStatus", http_status=status)
+    except EmailProviderError:
+        raise
+    except HTTPError as error:
+        error.close()
+        raise EmailProviderError("http_response", type(error).__name__, http_status=error.code) from None
+    except (URLError, OSError, TimeoutError) as error:
+        cause = error.reason if isinstance(error, URLError) else error
+        raise EmailProviderError(phase, type(cause).__name__, errno=getattr(cause, "errno", None)) from None
+    except Exception as error:
+        raise EmailProviderError(phase, type(error).__name__) from None
 
 
 def send_email(config, recipient, subject, text):
