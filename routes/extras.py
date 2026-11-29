@@ -60,20 +60,23 @@ def _consulta_extras(where="", params=()):
         SELECT e.id_extra,e.codigo,e.nome,e.descricao,e.valor_diaria,
                e.quantidade_total,e.ativo,e.criado_em,e.atualizado_em,
                e.fotos_json,
-               COALESCE(r.quantidade_reservada,0) AS quantidade_reservada,
-               e.quantidade_total-COALESCE(r.quantidade_reservada,0) AS quantidade_disponivel
+               (SELECT COALESCE(SUM(le.quantidade),0)
+                  FROM locacao_extra le
+                  JOIN locacao l ON l.id_locacao=le.id_locacao
+                 WHERE le.id_extra=e.id_extra
+                   AND l.status_locacao IN (%s,%s,%s,%s)
+               ) AS quantidade_reservada,
+               e.quantidade_total-(SELECT COALESCE(SUM(le2.quantidade),0)
+                  FROM locacao_extra le2
+                  JOIN locacao l2 ON l2.id_locacao=le2.id_locacao
+                 WHERE le2.id_extra=e.id_extra
+                   AND l2.status_locacao IN (%s,%s,%s,%s)
+               ) AS quantidade_disponivel
         FROM equipamento_extra e
-        LEFT JOIN (
-            SELECT le.id_extra,SUM(le.quantidade) AS quantidade_reservada
-            FROM locacao_extra le
-            JOIN locacao l ON l.id_locacao=le.id_locacao
-            WHERE l.status_locacao IN (%s,%s,%s,%s)
-            GROUP BY le.id_extra
-        ) r ON r.id_extra=e.id_extra
         {where}
         ORDER BY e.ativo DESC,e.nome
         """,
-        (*_ATIVOS, *params),
+        (*_ATIVOS, *_ATIVOS, *params),
     )
 
 
