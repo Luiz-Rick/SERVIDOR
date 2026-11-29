@@ -169,6 +169,17 @@ def _enviar_email_recuperacao(email, token, configuracao):
 
 
 def _enviar_email_recuperacao_gmail(email, token, configuracao):
+    html = _html_email_institucional(
+        preheader="Seu código de recuperação de senha do LocaJá.",
+        titulo="Recuperação de senha",
+        saudacao="Olá!",
+        corpo=(
+            "Recebemos uma solicitação para redefinir a senha da sua conta. "
+            "Use o código abaixo no aplicativo LocaJá."
+        ),
+        destaque="O código expira em 15 minutos e só pode ser utilizado uma vez.",
+        codigo=token,
+    )
     send_gmail_email(
         configuracao,
         recipient=email,
@@ -179,6 +190,7 @@ def _enviar_email_recuperacao_gmail(email, token, configuracao):
             f"{token}\n\n"
             "Se você não solicitou esta alteração, ignore esta mensagem."
         ),
+        html=html,
     )
 
 
@@ -233,7 +245,15 @@ def _enviar_email_cadastro(email, configuracao):
 
 
 def _html_email_institucional(
-    *, preheader, titulo, saudacao, corpo, destaque, botao_texto=None, botao_url=None
+    *,
+    preheader,
+    titulo,
+    saudacao,
+    corpo,
+    destaque,
+    codigo=None,
+    botao_texto=None,
+    botao_url=None,
 ):
     safe = lambda value: html_lib.escape(str(value))
     button = ""
@@ -245,6 +265,16 @@ def _html_email_institucional(
             'padding:13px 24px;border-radius:7px;text-decoration:none;font-weight:700">'
             f"{safe(botao_texto)}</a></p>"
         )
+    code_block = ""
+    if codigo:
+        code_block = (
+            '<div style="margin:24px 0;text-align:center;background:#f7f1df;'
+            'border:1px dashed #d39a2c;border-radius:8px;padding:16px">'
+            '<div style="font-size:12px;color:#66756d;text-transform:uppercase;'
+            'letter-spacing:1px">Seu código</div>'
+            f'<div style="font-size:32px;letter-spacing:8px;font-weight:700;'
+            f'color:#0b6b4b;margin-top:7px">{safe(codigo)}</div></div>'
+        )
     return f"""<!doctype html>
 <html lang="pt-BR"><head><meta charset="utf-8"><title>{safe(titulo)}</title></head>
 <body style="margin:0;background:#f2f6f4;font-family:Arial,Helvetica,sans-serif;color:#19342a">
@@ -255,6 +285,7 @@ def _html_email_institucional(
 <tr><td style="padding:34px 34px 28px"><h1 style="margin:0 0 18px;color:#0b6b4b;font-size:27px">{safe(titulo)}</h1>
 <p style="font-size:17px;line-height:1.6;margin:0 0 14px">{safe(saudacao)}</p>
 <p style="font-size:16px;line-height:1.7;margin:0 0 18px">{safe(corpo)}</p>
+{code_block}
 <div style="background:#eaf5ef;border-left:4px solid #e2a93b;padding:14px 16px;font-size:15px;line-height:1.5">{safe(destaque)}</div>
 {button}</td></tr>
 <tr><td style="border-top:1px solid #e5ece8;padding:20px 34px;color:#61736b;font-size:12px;line-height:1.6">Este é um e-mail automático do LocaJá. Se você não reconhece esta solicitação, ignore esta mensagem.<br>© LocaJá Veículos</td></tr>
