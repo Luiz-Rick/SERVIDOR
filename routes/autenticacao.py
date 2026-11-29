@@ -458,9 +458,7 @@ def _dados_cadastro(data):
     uf = text(address.get("uf"), "uf", 2).upper()
     if len(uf) != 2 or not uf.isalpha():
         raise ApiError("UF inválida.")
-    senha = password(data.get("senha"), minimum=1)
-    if len(senha) < 8:
-        raise ApiError("Senha deve possuir ao menos 8 caracteres.")
+    senha = password(data.get("senha"), minimum=8, strong=True)
     return (
         nome,
         cpf,
@@ -701,8 +699,8 @@ def alterar_senha():
     nova = password(
         data.get("nova_senha"),
         "nova_senha",
-        minimum=12 if table == "funcionario" else 8,
-        strong=table == "funcionario",
+        minimum=8,
+        strong=True,
     )
     with transaction() as cur:
         cur.execute(
@@ -922,8 +920,8 @@ def atualizar_senha():
     nova = password(
         data.get("nova_senha", data.get("novaSenha")),
         "nova_senha",
-        minimum=12 if table == "funcionario" else 8,
-        strong=table == "funcionario",
+        minimum=8,
+        strong=True,
     )
     column = "id_cliente" if table == "cliente" else "id_funcionario"
     status = "status_cliente" if table == "cliente" else "status_funcionario"

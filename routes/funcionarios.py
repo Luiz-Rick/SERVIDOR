@@ -58,7 +58,7 @@ def criar_funcionario():
     address = email(data.get("email"))
     senha = password(
         data.get("senha"),
-        minimum=12,
+        minimum=8,
         strong=True,
         personal_values=(nome, cpf, address),
     )
