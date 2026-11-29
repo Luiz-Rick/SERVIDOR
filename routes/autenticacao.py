@@ -1,4 +1,5 @@
 import hashlib
+import html as html_lib
 import hmac
 import os
 import re
@@ -231,7 +232,46 @@ def _enviar_email_cadastro(email, configuracao):
         servidor.send_message(mensagem)
 
 
+def _html_email_institucional(
+    *, preheader, titulo, saudacao, corpo, destaque, botao_texto=None, botao_url=None
+):
+    safe = lambda value: html_lib.escape(str(value))
+    button = ""
+    if botao_texto and botao_url:
+        button = (
+            '<p style="margin:28px 0 8px;text-align:center">'
+            f'<a href="{safe(botao_url)}" '
+            'style="display:inline-block;background:#0b6b4b;color:#ffffff;'
+            'padding:13px 24px;border-radius:7px;text-decoration:none;font-weight:700">'
+            f"{safe(botao_texto)}</a></p>"
+        )
+    return f"""<!doctype html>
+<html lang="pt-BR"><head><meta charset="utf-8"><title>{safe(titulo)}</title></head>
+<body style="margin:0;background:#f2f6f4;font-family:Arial,Helvetica,sans-serif;color:#19342a">
+<div style="display:none;max-height:0;overflow:hidden;opacity:0">{safe(preheader)}</div>
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#f2f6f4;padding:28px 12px">
+<tr><td align="center"><table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:600px;background:#ffffff;border-radius:14px;overflow:hidden;box-shadow:0 3px 16px rgba(16,58,43,.10)">
+<tr><td style="background:#0b6b4b;padding:24px 32px;color:#ffffff;font-size:24px;font-weight:700">LocaJá</td></tr>
+<tr><td style="padding:34px 34px 28px"><h1 style="margin:0 0 18px;color:#0b6b4b;font-size:27px">{safe(titulo)}</h1>
+<p style="font-size:17px;line-height:1.6;margin:0 0 14px">{safe(saudacao)}</p>
+<p style="font-size:16px;line-height:1.7;margin:0 0 18px">{safe(corpo)}</p>
+<div style="background:#eaf5ef;border-left:4px solid #e2a93b;padding:14px 16px;font-size:15px;line-height:1.5">{safe(destaque)}</div>
+{button}</td></tr>
+<tr><td style="border-top:1px solid #e5ece8;padding:20px 34px;color:#61736b;font-size:12px;line-height:1.6">Este é um e-mail automático do LocaJá. Se você não reconhece esta solicitação, ignore esta mensagem.<br>© LocaJá Veículos</td></tr>
+</table></td></tr></table></body></html>"""
+
+
 def _enviar_email_cadastro_gmail(email, configuracao):
+    html = _html_email_institucional(
+        preheader="Recebemos seu cadastro e ele já está em análise.",
+        titulo="Cadastro recebido",
+        saudacao="Olá!",
+        corpo=(
+            "Recebemos seu cadastro no LocaJá. Nossa equipe fará a análise dos "
+            "dados enviados e avisará você assim que houver uma decisão."
+        ),
+        destaque="Você receberá um novo e-mail quando sua conta for aprovada.",
+    )
     send_gmail_email(
         configuracao,
         recipient=email,
@@ -243,6 +283,7 @@ def _enviar_email_cadastro_gmail(email, configuracao):
             "aprovada.\n\n"
             "Obrigado por escolher o Loca Já."
         ),
+        html=html,
     )
 
 
@@ -299,6 +340,18 @@ def _enviar_email_aprovacao(nome, email, configuracao):
 
 
 def _enviar_email_aprovacao_gmail(nome, email, configuracao):
+    html = _html_email_institucional(
+        preheader="Sua conta LocaJá foi aprovada.",
+        titulo="Bem-vindo ao LocaJá",
+        saudacao=f"Olá, {nome}!",
+        corpo=(
+            "Seu cadastro foi aprovado pela nossa equipe. Agora você já pode "
+            "acessar sua conta e começar a escolher sua próxima motocicleta."
+        ),
+        destaque="Use o mesmo e-mail e a senha informados no cadastro.",
+        botao_texto="Acessar o LocaJá",
+        botao_url=os.getenv("APP_PUBLIC_URL", "https://www.locajaveiculos.com.br"),
+    )
     send_gmail_email(
         configuracao,
         recipient=email,
@@ -310,6 +363,7 @@ def _enviar_email_aprovacao_gmail(nome, email, configuracao):
             "informados no cadastro.\n\n"
             "Bem-vindo ao Loca Já e obrigado por escolher a nossa plataforma."
         ),
+        html=html,
     )
 
 

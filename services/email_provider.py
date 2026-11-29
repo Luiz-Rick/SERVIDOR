@@ -88,7 +88,7 @@ def get_gmail_config():
     }
 
 
-def send_gmail_email(config, recipient, subject, text):
+def send_gmail_email(config, recipient, subject, text, html=None):
     """Send a plain-text message through Gmail API over HTTPS."""
     phase = "prepare_request"
     try:
@@ -118,6 +118,8 @@ def send_gmail_email(config, recipient, subject, text):
         message["To"] = recipient
         message["Subject"] = subject
         message.set_content(text)
+        if html:
+            message.add_alternative(html, subtype="html")
         raw = base64.urlsafe_b64encode(message.as_bytes()).decode("ascii").rstrip("=")
         request = Request(
             _GMAIL_SEND_URL,
