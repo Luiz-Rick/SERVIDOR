@@ -570,7 +570,7 @@ def login():
             "status_funcionario",
         ),
     ):
-        extra = ",perfil" if tipo == "funcionario" else ""
+        extra = ",perfil,nivel_acesso_admin" if tipo == "funcionario" else ""
         row = fetch_one(
             f"SELECT {idcol} AS id,{nome} AS nome,email,senha_hash,{statuscol} AS status,versao_token{extra} FROM {tabela} WHERE email=%s",
             (address,),
@@ -589,6 +589,7 @@ def login():
         usuario = {k: row[k] for k in ("id", "nome", "email")}
         if tipo == "funcionario":
             usuario["perfil"] = row["perfil"]
+            usuario["nivel_acesso_admin"] = row["nivel_acesso_admin"]
         return jsonify(
             message="Login realizado com sucesso",
             access_token=token,
@@ -607,7 +608,10 @@ def sessao_atual():
     tabela = 'cliente' if identidade['tipo_usuario'] == 'cliente' else 'funcionario'
     id_coluna = 'id_cliente' if tabela == 'cliente' else 'id_funcionario'
     nome_coluna = 'nome_cliente' if tabela == 'cliente' else 'nome_funcionario'
-    row = fetch_one(f'SELECT {id_coluna} AS id,{nome_coluna} AS nome,email FROM {tabela} WHERE {id_coluna}=%s', (identidade['id'],))
+    campos = f'{id_coluna} AS id,{nome_coluna} AS nome,email'
+    if identidade['tipo_usuario'] == 'funcionario':
+        campos += ',nivel_acesso_admin'
+    row = fetch_one(f'SELECT {campos} FROM {tabela} WHERE {id_coluna}=%s', (identidade['id'],))
     if not row:
         raise ApiError('Sessão indisponível.', 401)
     if identidade['tipo_usuario'] == 'funcionario':
