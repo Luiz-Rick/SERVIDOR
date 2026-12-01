@@ -348,6 +348,16 @@ def dashboard():
                 WHERE p.status='ESTORNADO'
                   AND p.data_atualizacao >= DATE_FORMAT(CURRENT_DATE, '%%Y-%%m-01')"""
         )
+        historico_receita = fetch_all(
+            """SELECT DATE_FORMAT(p.confirmado_em, '%%Y-%%m') AS mes,
+                      COUNT(*) AS vendas, COALESCE(SUM(p.valor), 0) AS receita
+                 FROM pagamento p
+                WHERE p.status='CONFIRMADO'
+                  AND p.confirmado_em >= DATE_SUB(
+                      DATE_FORMAT(CURRENT_DATE, '%%Y-%%m-01'), INTERVAL 11 MONTH)
+                GROUP BY DATE_FORMAT(p.confirmado_em, '%%Y-%%m')
+                ORDER BY mes DESC"""
+        )
         motos = fetch_one(
             """SELECT
                  COUNT(CASE WHEN status_motocicleta <> 'INATIVA' THEN 1 END) AS total,
@@ -402,6 +412,14 @@ def dashboard():
             {
                 "vendas_mes": metricas["vendas_mes"] or 0,
                 "receita_mes": float(metricas["receita_mes"] or 0),
+                "historico_receita": [
+                    {
+                        "mes": item["mes"],
+                        "vendas": item["vendas"] or 0,
+                        "receita": float(item["receita"] or 0),
+                    }
+                    for item in historico_receita
+                ],
                 "devolucoes_mes": reembolsos["quantidade"] or 0,
                 "devolvido_mes": float(reembolsos["total"] or 0),
                 "motos_cadastradas": motos["total"] or 0,
