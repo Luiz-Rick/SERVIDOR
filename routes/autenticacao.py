@@ -255,7 +255,8 @@ def _html_email_institucional(
     botao_texto=None,
     botao_url=None,
 ):
-    safe = lambda value: html_lib.escape(str(value))
+    def safe(value):
+        return html_lib.escape(str(value))
     button = ""
     if botao_texto and botao_url:
         button = (
