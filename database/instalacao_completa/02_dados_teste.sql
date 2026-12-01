@@ -11,10 +11,7 @@ INSERT INTO funcionario
 VALUES
  (1,'Administrador LocaJá','52998224725','admin@locaja.local',
   'scrypt:32768:8:1$nG6bX1OSBubPJdHT$edfcf033493a21ed010dc0f32d28e56efdeef27d7d040436f33669bbc155063009005cf0737a8a2214455d2009df40c64b329d9324ebfe8cfdda425c91b8f71d',
-  '(11) 99999-0001','Administrador','ADMINISTRADOR','TOTAL','ATIVO',0),
- (2,'Vendedor LocaJá','11144477735','vendedor@locaja.local',
-  'scrypt:32768:8:1$wZU4hI0FdBRIPoji$e96c1867e98b31eb022e3a11a03d441484f0aa3f00ea50485c82317411786654fa5bc36152a917e2106afa5c601b8e9782d604b0f884c99a6579956adf4fb399',
-  '(11) 99999-0002','Vendedor','FUNCIONARIO','NENHUM','ATIVO',0)
+  '(11) 99999-0001','Administrador','ADMINISTRADOR','TOTAL','ATIVO',0)
 ON DUPLICATE KEY UPDATE nome_funcionario=VALUES(nome_funcionario);
 
 INSERT INTO cliente

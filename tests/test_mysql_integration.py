@@ -1007,7 +1007,23 @@ class MySQLIntegrationTests(unittest.TestCase):
             1,
         )
 
-    def test_35a_frota_multiplas_unidades_paginacao_edicao_e_vendedor(self):
+    def test_35a_usuario_vendedor_legado_nao_pode_entrar(self):
+        row = fetch_one(
+            "SELECT email FROM funcionario WHERE id_funcionario=%s", (self.staff,)
+        )
+        execute_query(
+            "UPDATE funcionario SET cargo='Vendedor' WHERE id_funcionario=%s",
+            (self.staff,),
+        )
+        self.call(
+            "post",
+            "/auth/login",
+            {"email": row["email"], "senha": "SenhaTeste123"},
+            status=401,
+        )
+        self.call("get", "/funcionarios/frota", headers=self.staff_headers, status=401)
+
+    def test_35b_frota_multiplas_unidades_paginacao_edicao(self):
         self.fleet()
         base = {
             "id_anuncio": self.tag,
@@ -1029,15 +1045,6 @@ class MySQLIntegrationTests(unittest.TestCase):
         self.call("patch", f"/admin/frota/{a}", {"cor": "Azul", "ano_fabricacao": 2031})
         self.assertEqual(fetch_one("SELECT cor FROM motocicleta WHERE id_motocicleta=%s", (a,))["cor"], "Azul")
         self.call("patch", f"/admin/frota/{a}", {"status_motocicleta": "INATIVA"}, status=400)
-
-        execute_query("UPDATE funcionario SET cargo='Vendedor' WHERE id_funcionario=%s", (self.staff,))
-        self.call("get", "/funcionarios/frota", headers=self.staff_headers)
-        self.call("get", "/funcionarios/reservas", headers=self.staff_headers)
-        self.call("get", "/admin/frota", headers=self.staff_headers, status=403)
-        self.call("get", "/pagamentos", headers=self.staff_headers, status=403)
-        self.call("post", "/reservas", self.payload(), self.staff_headers, 403)
-        self.call("put", f"/reservas/{a}/aprovar", headers=self.staff_headers, status=403)
-        self.call("patch", f"/admin/frota/{b}", {"cor": "Preta"}, self.staff_headers, 403)
 
         self.call("post", "/reservas", self.payload(a), self.customer_headers, 201)
         self.call("patch", f"/admin/frota/{a}", {"cor": "Verde"}, status=409)

@@ -370,15 +370,6 @@ def dashboard():
               ORDER BY c.nome_cliente ASC,l.data_hora_inicio ASC
               LIMIT 100"""
         )
-        vendedores = fetch_all(
-            """
-            SELECT id_funcionario AS id, nome_funcionario AS nome, email,
-                telefone, cargo, status_funcionario AS status
-            FROM funcionario
-            WHERE perfil = 'FUNCIONARIO' AND status_funcionario = 'ATIVO'
-            ORDER BY nome_funcionario
-            """
-        )
         proximas_devolucoes = fetch_all(
             """SELECT c.nome_cliente,l.codigo_contrato,l.status_locacao,
                       l.data_hora_devolucao_prevista
@@ -419,7 +410,6 @@ def dashboard():
                 "motos_locadas": motos["locadas"] or 0,
                 "motos_manutencao": motos["manutencao"] or 0,
                 "reservas": reservas,
-                "vendedores": vendedores,
                 "proximas_devolucoes": proximas_devolucoes,
                 "vendas": vendas,
             }

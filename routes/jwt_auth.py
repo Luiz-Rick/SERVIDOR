@@ -118,17 +118,7 @@ def _proteger(funcao, finalidade):
         ):
             raise ApiError("Sessão revogada ou usuário indisponível.", 401)
         if tipo == "funcionario" and (row.get("cargo") or "").strip().casefold() == "vendedor":
-            consultas = {
-                ("GET", "/funcionarios/frota"),
-                ("GET", "/funcionarios/reservas"),
-                ("GET", "/auth/sessao"),
-                ("GET", "/auth/me"),
-                ("GET", "/auth/sessoes"),
-                ("POST", "/auth/logout"),
-                ("POST", "/auth/senha"),
-            }
-            if (request.method, request.path.rstrip("/")) not in consultas:
-                raise ApiError("Acesso restrito ao vendedor.", 403)
+            raise ApiError("Usuário vendedor não está mais disponível.", 401)
         g.identidade_jwt = {
             "id": int(claim["sub"]),
             "tipo_usuario": tipo,

@@ -25,10 +25,9 @@ o reparo de compatibilidade do checkout.
 | Perfil | E-mail | Senha |
 | --- | --- | --- |
 | Administrador | `admin@locaja.local` | `AdminLocaJa#2026` |
-| Vendedor | `vendedor@locaja.local` | `VendedorLocaJa#2026` |
 | Cliente | `cliente@locaja.local` | `ClienteLocaJa#2026` |
 
-Estas credenciais são somente para desenvolvimento. Altere as três senhas
+Estas credenciais são somente para desenvolvimento. Altere as duas senhas
 depois do primeiro login e nunca as use em produção.
 
 ## Configuração do backend

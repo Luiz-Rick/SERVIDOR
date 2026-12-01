@@ -570,12 +570,14 @@ def login():
             "status_funcionario",
         ),
     ):
-        extra = ",perfil,nivel_acesso_admin" if tipo == "funcionario" else ""
+        extra = ",perfil,nivel_acesso_admin,cargo" if tipo == "funcionario" else ""
         row = fetch_one(
             f"SELECT {idcol} AS id,{nome} AS nome,email,senha_hash,{statuscol} AS status,versao_token{extra} FROM {tabela} WHERE email=%s",
             (address,),
         )
         if not row or row["status"] not in ("ATIVO", "APROVADO"):
+            continue
+        if tipo == "funcionario" and (row.get("cargo") or "").strip().casefold() == "vendedor":
             continue
         valid, legacy = _verificar_senha(senha, row["senha_hash"])
         if not valid:
