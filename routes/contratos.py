@@ -2,7 +2,7 @@ import json
 import os
 from io import BytesIO
 
-from flask import Blueprint, jsonify, request, send_file
+from flask import Blueprint, g, jsonify, request, send_file
 
 from api import ApiError, body, text
 from database import fetch_all, fetch_one, transaction
@@ -12,6 +12,7 @@ from routes.jwt_auth import jwt_obrigatorio, jwt_permitido
 from services import contratos
 from services.documento_contrato import sha256
 from services.cofre_contratos import public_keys, unseal, verify_manifest
+from services.notificacoes_email import contrato_disponivel, assinatura_recebida
 
 contratos_bp = Blueprint("contratos", __name__, url_prefix="/contratos")
 
@@ -74,7 +75,27 @@ def prepare(rental_id):
 @contratos_bp.post("/locacoes/<int:rental_id>/documento")
 @jwt_obrigatorio
 def issue(rental_id):
-    return jsonify(documento=contratos.preview(contratos.issue(rental_id)))
+    ja_emitido = fetch_one(
+        "SELECT id_documento FROM contrato_documento WHERE id_locacao=%s",
+        (rental_id,),
+    )
+    document_id = contratos.issue(rental_id)
+    # A emissão administrativa é o momento em que o cliente deve ser
+    # avisado. Se o próprio cliente abrir uma minuta, não duplicamos o aviso.
+    if ja_emitido is None and g.identidade_jwt.get("tipo_usuario") == "funcionario":
+        dados = fetch_one(
+            """SELECT c.nome_cliente,c.email,l.codigo_contrato,l.valor_total_final
+                 FROM contrato_documento d JOIN locacao l ON l.id_locacao=d.id_locacao
+                 JOIN cliente c ON c.id_cliente=l.id_cliente
+                WHERE d.id_documento=%s""",
+            (document_id,),
+        )
+        if dados:
+            contrato_disponivel(
+                dados["nome_cliente"], dados["email"], dados["codigo_contrato"],
+                f"R$ {dados['valor_total_final']}",
+            )
+    return jsonify(documento=contratos.preview(document_id))
 
 
 @contratos_bp.get("/documentos/<document_id>")
@@ -87,7 +108,20 @@ def preview(document_id):
 @jwt_permitido("cliente")
 @rate_limit(5, 900, por_conta=True)
 def sign(document_id):
-    return jsonify(assinatura=contratos.submit(document_id, body())), 202
+    assinatura = contratos.submit(document_id, body())
+    dados = fetch_one(
+        """SELECT c.nome_cliente,c.email,l.codigo_contrato,l.valor_total_final
+             FROM contrato_documento d JOIN locacao l ON l.id_locacao=d.id_locacao
+             JOIN cliente c ON c.id_cliente=l.id_cliente
+            WHERE d.id_documento=%s""",
+        (document_id,),
+    )
+    if dados:
+        assinatura_recebida(
+            dados["nome_cliente"], dados["email"], dados["codigo_contrato"],
+            f"R$ {dados['valor_total_final']}",
+        )
+    return jsonify(assinatura=assinatura), 202
 
 
 @contratos_bp.get("/documentos/<document_id>/pdf")
