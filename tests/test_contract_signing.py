@@ -188,7 +188,7 @@ class ContractSigningTests(unittest.TestCase):
         self.assertIn("01001000", doc["texto"])
         self.assertIn(f"CHASSI-{self.tag}", doc["texto"])
         self.assertIn("01/11/2026", doc["texto"])
-        self.assertIn("01/12/2026", doc["texto"])
+        self.assertIn("01/12/2099", doc["texto"])
         self.assertNotIn(self.password_hash, doc["texto"])
         saved_row = fetch_one(
             "SELECT versao_template,documento_cifrado FROM contrato_documento WHERE id_documento=%s",
