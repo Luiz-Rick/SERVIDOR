@@ -7,7 +7,7 @@ from flask import Blueprint, g, jsonify
 from PIL import Image, UnidentifiedImageError
 
 from api import ApiError, body, integer, money, text
-from database import fetch_all, transaction
+from database import fetch_all, fetch_one, transaction
 from routes.jwt_auth import jwt_permitido
 
 extras_bp = Blueprint("extras", __name__, url_prefix="/extras")
@@ -55,11 +55,12 @@ def _admin_obrigatorio(funcao):
 
 
 def _consulta_extras(where="", params=()):
+    fotos_coluna = "e.fotos_json" if _tem_coluna_fotos() else "NULL"
     return fetch_all(
         f"""
         SELECT e.id_extra,e.codigo,e.nome,e.descricao,e.valor_diaria,
                e.quantidade_total,e.ativo,e.criado_em,e.atualizado_em,
-               e.fotos_json,
+               {fotos_coluna} AS fotos_json,
                (SELECT COALESCE(SUM(le.quantidade),0)
                   FROM locacao_extra le
                   JOIN locacao l ON l.id_locacao=le.id_locacao
@@ -78,6 +79,15 @@ def _consulta_extras(where="", params=()):
         """,
         (*_ATIVOS, *_ATIVOS, *params),
     )
+
+
+def _tem_coluna_fotos():
+    row = fetch_one(
+        "SELECT 1 AS existe FROM information_schema.COLUMNS "
+        "WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='equipamento_extra' "
+        "AND COLUMN_NAME='fotos_json' LIMIT 1"
+    )
+    return bool(row)
 
 
 @extras_bp.get("")
@@ -108,12 +118,20 @@ def criar_extra():
     valor = money(data.get("valor_diaria"), "valor_diaria", minimum=money("0"))
     quantidade = integer(data.get("quantidade_total", 0), "quantidade_total", 0)
     with transaction() as cur:
-        cur.execute(
-            "INSERT INTO equipamento_extra "
-            "(codigo,nome,descricao,valor_diaria,quantidade_total,fotos_json) "
-            "VALUES (%s,%s,%s,%s,%s,%s)",
-            (codigo, nome, descricao, valor, quantidade, json.dumps(fotos)),
-        )
+        if _tem_coluna_fotos():
+            cur.execute(
+                "INSERT INTO equipamento_extra "
+                "(codigo,nome,descricao,valor_diaria,quantidade_total,fotos_json) "
+                "VALUES (%s,%s,%s,%s,%s,%s)",
+                (codigo, nome, descricao, valor, quantidade, json.dumps(fotos)),
+            )
+        else:
+            cur.execute(
+                "INSERT INTO equipamento_extra "
+                "(codigo,nome,descricao,valor_diaria,quantidade_total) "
+                "VALUES (%s,%s,%s,%s,%s)",
+                (codigo, nome, descricao, valor, quantidade),
+            )
         extra_id = cur.lastrowid
     return jsonify(id_extra=extra_id), 201
 
@@ -134,6 +152,8 @@ def editar_extra(id_extra):
         raise ApiError("Informe somente os campos editáveis do equipamento.")
     alteracoes = {}
     if "fotos" in data:
+        if not _tem_coluna_fotos():
+            raise ApiError("Fotos indisponíveis até a atualização do banco.", 503)
         alteracoes["fotos_json"] = json.dumps(_validar_fotos(data))
     if "nome" in data:
         alteracoes["nome"] = text(data["nome"], "nome", 100)
