@@ -56,7 +56,7 @@ def _admin_obrigatorio(funcao):
 
 def _consulta_extras(where="", params=()):
     fotos_coluna = "e.fotos_json" if _tem_coluna_fotos() else "NULL"
-    return fetch_all(
+    extras = fetch_all(
         f"""
         SELECT e.id_extra,e.codigo,e.nome,e.descricao,e.valor_diaria,
                e.quantidade_total,e.ativo,e.criado_em,e.atualizado_em,
@@ -75,10 +75,18 @@ def _consulta_extras(where="", params=()):
                ) AS quantidade_disponivel
         FROM equipamento_extra e
         {where}
-        ORDER BY e.ativo DESC,e.nome
         """,
         (*_ATIVOS, *_ATIVOS, *params),
     )
+    # Evita o sort buffer do MySQL de produção (erro 1038); o catálogo é
+    # limitado e pode ser ordenado com segurança depois da leitura.
+    extras.sort(
+        key=lambda item: (
+            -int(item.get("ativo") or 0),
+            str(item.get("nome") or "").casefold(),
+        )
+    )
+    return extras
 
 
 def _tem_coluna_fotos():
