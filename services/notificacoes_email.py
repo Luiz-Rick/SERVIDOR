@@ -20,13 +20,17 @@ _SITE = "https://www.locajaveiculos.com.br"
 
 
 def _pagina(titulo, preheader, saudacao, mensagem, destaque, rodape):
-    return f"""<!doctype html><html><body style=\"margin:0;background:#f2f6f3;font-family:Arial,sans-serif;color:#17352a\">
-<div style=\"max-width:620px;margin:28px auto;background:#fff;border-radius:18px;overflow:hidden;border:1px solid #d9e6de\">
-<div style=\"background:#006b45;padding:25px 30px;color:white\"><div style=\"font-size:24px;font-weight:700\">Loca<span style=\"color:#f5bd19\">Já</span></div><div style=\"font-size:12px;opacity:.86;margin-top:5px\">{html.escape(preheader)}</div></div>
-<div style=\"padding:32px 30px\"><h1 style=\"font-size:24px;margin:0 0 18px;color:#17352a\">{html.escape(titulo)}</h1><p style=\"font-size:16px\">{html.escape(saudacao)}</p><p style=\"font-size:15px;line-height:1.6\">{html.escape(mensagem)}</p>
-<div style=\"margin:24px 0;padding:18px;border-left:4px solid #f5bd19;background:#f7faf8;font-size:15px;line-height:1.6\">{html.escape(destaque)}</div>
-<a href=\"{_SITE}\" style=\"display:inline-block;background:#006b45;color:white;text-decoration:none;padding:13px 22px;border-radius:22px;font-weight:700\">Acessar o LocaJá</a></div>
-<div style=\"padding:18px 30px;background:#f7faf8;color:#60756b;font-size:12px\">{html.escape(rodape)}<br>Este é um e-mail automático da LocaJá.</div></div></body></html>"""
+    linhas = "".join(
+        f'<div style="padding:9px 0;border-bottom:1px solid #e6eee9">{html.escape(linha)}</div>'
+        for linha in destaque.splitlines() if linha.strip()
+    )
+    return f"""<!doctype html><html><body style="margin:0;background:#eaf1ed;font-family:Arial,sans-serif;color:#18352b">
+<div style="max-width:640px;margin:26px auto;padding:0 12px"><div style="background:#fff;border-radius:22px;overflow:hidden;box-shadow:0 8px 28px #17352b1c">
+<div style="background:#075b3d;padding:32px 34px 28px;color:#fff;position:relative"><div style="font-size:28px;font-weight:800;letter-spacing:-1px">Loca<span style="color:#f6c343">Já</span></div><div style="margin-top:22px;font-size:12px;letter-spacing:1.4px;text-transform:uppercase;color:#bcebd3">{html.escape(preheader)}</div><div style="position:absolute;right:30px;top:30px;width:54px;height:54px;border:2px solid #f6c343;border-radius:50%;text-align:center;line-height:54px;font-size:25px">✓</div></div>
+<div style="padding:34px"><div style="display:inline-block;background:#fff4d6;color:#8a6100;border-radius:18px;padding:7px 12px;font-size:12px;font-weight:700">LOCAJÁ • NOTIFICAÇÃO</div><h1 style="font-size:28px;line-height:1.15;margin:18px 0 14px;color:#16382b">{html.escape(titulo)}</h1><p style="font-size:16px;margin:0 0 16px">{html.escape(saudacao)}</p><p style="font-size:15px;line-height:1.7;color:#53675e">{html.escape(mensagem)}</p>
+<div style="margin:26px 0;padding:18px 20px;background:#f5faf7;border:1px solid #d8e9df;border-radius:14px;font-size:14px;color:#254c3c">{linhas}</div>
+<a href="{_SITE}" style="display:block;text-align:center;background:#075b3d;color:white;text-decoration:none;padding:15px;border-radius:12px;font-weight:700">Abrir minha área no LocaJá</a></div>
+<div style="padding:18px 34px;background:#f7faf8;color:#71827a;font-size:12px;line-height:1.55">{html.escape(rodape)}<br>Mensagem automática • LocaJá Veículos</div></div></div></body></html>"""
 
 
 def _agendar(recipient, subject, text, html_body):
@@ -95,5 +99,21 @@ def assinatura_recebida(nome, email, codigo, total):
             "Recebemos sua assinatura e os dados de conferência. A equipe analisará as informações e enviará uma nova atualização quando concluir.",
             f"Contrato: {codigo}\nValor total: {total}\nStatus: assinatura recebida — aguardando análise",
             "Este e-mail é uma confirmação visual da solicitação; ele não substitui o contrato oficial nem o comprovante de aprovação.",
+        ),
+    )
+
+
+def assinatura_aprovada(nome, email, codigo, total):
+    _agendar(
+        email,
+        f"LocaJá — contrato validado com sucesso ({codigo})",
+        f"Olá, {nome}. O administrador validou o contrato {codigo} e a conferência facial foi aprovada. Total: {total}.",
+        _pagina(
+            "Contrato validado com sucesso",
+            "A análise administrativa e facial foi concluída.",
+            f"Parabéns, {nome}!",
+            "Seu contrato foi conferido e validado pela equipe da LocaJá. O aceite facial foi aprovado com sucesso e sua locação está pronta para as próximas etapas.",
+            f"Contrato: {codigo}\nValor total: {total}\nStatus: VALIDADO ✓\nConferência facial: APROVADA ✓",
+            "Guarde este e-mail como confirmação da aprovação. O contrato oficial permanece disponível na sua área do cliente.",
         ),
     )

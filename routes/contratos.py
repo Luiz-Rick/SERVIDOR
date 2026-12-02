@@ -12,7 +12,11 @@ from routes.jwt_auth import jwt_obrigatorio, jwt_permitido
 from services import contratos
 from services.documento_contrato import sha256
 from services.cofre_contratos import public_keys, unseal, verify_manifest
-from services.notificacoes_email import contrato_disponivel, assinatura_recebida
+from services.notificacoes_email import (
+    contrato_disponivel,
+    assinatura_aprovada,
+    assinatura_recebida,
+)
 
 contratos_bp = Blueprint("contratos", __name__, url_prefix="/contratos")
 
@@ -189,7 +193,21 @@ def face(signature_id):
 @contratos_bp.put("/assinaturas/<signature_id>/analise")
 @administrador_obrigatorio
 def review(signature_id):
-    return jsonify(assinatura=contratos.review(signature_id, body()))
+    resultado = contratos.review(signature_id, body())
+    if resultado.get("status") == "ASSINADO":
+        dados = fetch_one(
+            """SELECT c.nome_cliente,c.email,l.codigo_contrato,l.valor_total_final
+                 FROM contrato_assinatura a JOIN contrato_documento d ON d.id_documento=a.id_documento
+                 JOIN locacao l ON l.id_locacao=d.id_locacao JOIN cliente c ON c.id_cliente=l.id_cliente
+                WHERE a.id_assinatura=%s""",
+            (signature_id,),
+        )
+        if dados:
+            assinatura_aprovada(
+                dados["nome_cliente"], dados["email"], dados["codigo_contrato"],
+                f"R$ {dados['valor_total_final']}",
+            )
+    return jsonify(assinatura=resultado)
 
 
 @contratos_bp.post("/verificar")
