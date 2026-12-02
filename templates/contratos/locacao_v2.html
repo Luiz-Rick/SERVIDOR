@@ -392,6 +392,18 @@
             <span class="field-value">{{ locatario.rg | default('—') if locatario is defined else '—' }}</span>
           </td>
         </tr>
+        {% if locacao is defined and locacao.extras %}
+        <tr>
+          <td colspan="4">
+            <span class="field-label">Equipamentos extras</span>
+            <span class="field-value">
+              {% for extra in locacao.extras %}
+                {{ extra.quantidade }}x {{ extra.nome }} — {{ extra.valor_diaria }}/dia — {{ extra.valor_total }} no período{% if not loop.last %}<br>{% endif %}
+              {% endfor %}
+            </span>
+          </td>
+        </tr>
+        {% endif %}
         <tr>
           <td>
             <span class="field-label">CNH (Registro)</span>

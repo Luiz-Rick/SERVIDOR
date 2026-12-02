@@ -207,3 +207,30 @@ def editar_extra(id_extra):
             (*alteracoes.values(), id_extra),
         )
     return jsonify(message="Equipamento extra atualizado.")
+
+
+@extras_bp.delete("/admin/<int:id_extra>")
+@_admin_obrigatorio
+def excluir_extra(id_extra):
+    """Remove um extra somente quando ele nunca foi usado em uma locação.
+
+    Extras já vinculados a contratos não podem ser apagados sem quebrar o
+    histórico; nesse caso o administrador deve desativá-los pela edição.
+    """
+    with transaction() as cur:
+        cur.execute(
+            "SELECT id_extra FROM equipamento_extra WHERE id_extra=%s FOR UPDATE",
+            (id_extra,),
+        )
+        if not cur.fetchone():
+            raise ApiError("Equipamento extra não encontrado.", 404)
+        cur.execute(
+            "SELECT 1 FROM locacao_extra WHERE id_extra=%s LIMIT 1", (id_extra,)
+        )
+        if cur.fetchone():
+            raise ApiError(
+                "Este extra já foi usado em uma locação. Desative-o para preservar o histórico.",
+                409,
+            )
+        cur.execute("DELETE FROM equipamento_extra WHERE id_extra=%s", (id_extra,))
+    return jsonify(message="Equipamento extra excluído.")

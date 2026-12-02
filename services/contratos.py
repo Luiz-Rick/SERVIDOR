@@ -399,14 +399,25 @@ def issue(rental_id):
         )
         revisions = cur.fetchone() or {}
         cur.execute(
-            """SELECT GROUP_CONCAT(CONCAT(le.quantidade, 'x ', e.nome)
-                      ORDER BY e.nome SEPARATOR ', ') AS acessorios
+            """SELECT le.quantidade,e.nome,le.valor_diaria,le.valor_total
                FROM locacao_extra le
                JOIN equipamento_extra e ON e.id_extra=le.id_extra
-               WHERE le.id_locacao=%s""",
+               WHERE le.id_locacao=%s ORDER BY e.nome""",
             (rental_id,),
         )
-        accessories = (cur.fetchone() or {}).get("acessorios")
+        extra_rows = cur.fetchall()
+        accessories = ", ".join(
+            f"{row['quantidade']}x {row['nome']}" for row in extra_rows
+        ) or None
+        extras_contrato = [
+            {
+                "nome": row["nome"],
+                "quantidade": row["quantidade"],
+                "valor_diaria": currency(row["valor_diaria"]),
+                "valor_total": currency(row["valor_total"]),
+            }
+            for row in extra_rows
+        ]
         cur.execute(
             """SELECT forma_pagamento FROM pagamento WHERE id_locacao=%s
                ORDER BY (status='CONFIRMADO') DESC, criado_em DESC, id_pagamento DESC
@@ -535,6 +546,7 @@ def issue(rental_id):
             "valor_caucao": currency(rental.get("valor_caucao")),
             "valor_total": currency(rental.get("valor_total_final")),
             "valor_total_extenso": amount_words(rental.get("valor_total_final")),
+            "extras": extras_contrato,
             "forma_pagamento": fallback(
                 payment.get("forma_pagamento") or rental.get("forma_garantia_caucao")
             ),
