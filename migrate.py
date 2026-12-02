@@ -306,6 +306,15 @@ def migrate(connection, initialize=False):
                 previous = cur.fetchone()
                 if previous and previous["checksum"] != extra_checksum:
                     raise RuntimeError(f"Checksum divergente na migração {version}.")
+                # A coluna de fotos foi adicionada depois da criação inicial da
+                # tabela. Revalide-a em toda inicialização para reparar bancos
+                # em que a migração 008 já estava registrada antes da coluna.
+                if version == "008_fotos_equipamentos" and not _column_exists(
+                    cur, "equipamento_extra", "fotos_json"
+                ):
+                    cur.execute(
+                        "ALTER TABLE equipamento_extra ADD COLUMN fotos_json JSON NULL"
+                    )
                 if not previous:
                     if version == "003_motivo_rejeicao":
                         # MySQL 8 não aceita ADD COLUMN IF NOT EXISTS. O SQL
@@ -354,11 +363,6 @@ def migrate(connection, initialize=False):
                         repair_checkout_schema(cur)
                     elif version == "007_preferencia_pagamento":
                         add_payment_preference_id(cur)
-                    elif version == "008_fotos_equipamentos":
-                        if not _column_exists(cur, "equipamento_extra", "fotos_json"):
-                            cur.execute(
-                                "ALTER TABLE equipamento_extra ADD COLUMN fotos_json JSON NULL"
-                            )
                     if version not in {
                         "003_motivo_rejeicao",
                         "004_pagamentos_financeiro",
