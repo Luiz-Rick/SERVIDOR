@@ -35,7 +35,7 @@ class MySQLIntegrationTests(unittest.TestCase):
     def setUpClass(cls):
         if not os.environ["DB_NAME"].endswith("_test"):
             raise RuntimeError("Banco não é de teste.")
-        cls.password_hash = generate_password_hash("SenhaTeste123")
+        cls.password_hash = generate_password_hash("F0rte!Senha2026")
 
     def setUp(self):
         self.client = app.test_client()
@@ -244,7 +244,7 @@ class MySQLIntegrationTests(unittest.TestCase):
             "data_nascimento": "1990-01-01",
             "telefone": "11999990000",
             "email": self.tag + "@example.test",
-            "senha": "SenhaTeste123",
+            "senha": "F0rte!Senha2026",
             "endereco": {
                 "cep": "01001000",
                 "logradouro": "Rua Teste",
@@ -318,7 +318,7 @@ class MySQLIntegrationTests(unittest.TestCase):
         result = self.call(
             "post",
             "/auth/cadastro/retomar",
-            {"email": address, "senha": "SenhaTeste123"},
+            {"email": address, "senha": "F0rte!Senha2026"},
         )
         self.assertEqual(result["id_cliente"], id)
         h = {"Authorization": "Bearer " + result["upload_token"]}
@@ -348,28 +348,28 @@ class MySQLIntegrationTests(unittest.TestCase):
         self.call(
             "post",
             "/auth/recuperacao/confirmar",
-            {**data, "nova_senha": "SenhaNova456"},
+            {**data, "nova_senha": "NovaSenha!4567"},
         )
         self.call(
             "post",
             "/auth/recuperacao/confirmar",
-            {**data, "nova_senha": "SenhaOutra789"},
+            {**data, "nova_senha": "OutraSenha!7890"},
             status=400,
         )
         self.call("get", "/auth/me", headers=self.customer_headers, status=401)
         self.call(
             "post",
             "/auth/login",
-            {"email": address, "senha": "SenhaTeste123"},
+            {"email": address, "senha": "F0rte!Senha2026"},
             status=401,
         )
-        self.call("post", "/auth/login", {"email": address, "senha": "SenhaNova456"})
+        self.call("post", "/auth/login", {"email": address, "senha": "NovaSenha!4567"})
 
     def test_04_alteracao_senha_revoga_acesso(self):
         self.call(
             "post",
             "/auth/senha",
-            {"senha_atual": "SenhaTeste123", "nova_senha": "SenhaNova456"},
+            {"senha_atual": "F0rte!Senha2026", "nova_senha": "NovaSenha!4567"},
             self.customer_headers,
         )
         self.call("get", "/auth/me", headers=self.customer_headers, status=401)
@@ -690,7 +690,9 @@ class MySQLIntegrationTests(unittest.TestCase):
         antes = fetch_one(
             """SELECT
                  COUNT(CASE WHEN status_motocicleta <> 'INATIVA' THEN 1 END) AS total,
-                 COUNT(CASE WHEN status_motocicleta = 'DISPONIVEL' THEN 1 END) AS disponiveis
+                 COUNT(CASE WHEN status_motocicleta = 'DISPONIVEL' THEN 1 END) AS disponiveis,
+                 COUNT(CASE WHEN status_motocicleta = 'RESERVADA' THEN 1 END) AS reservadas,
+                 COUNT(CASE WHEN status_motocicleta = 'LOCADA' THEN 1 END) AS locadas
                FROM motocicleta"""
         )
         self.fleet()
@@ -701,8 +703,8 @@ class MySQLIntegrationTests(unittest.TestCase):
         self.assertEqual(
             dashboard["motos_disponiveis"], (antes["disponiveis"] or 0) + 1
         )
-        self.assertEqual(dashboard["motos_reservadas"], 0)
-        self.assertEqual(dashboard["motos_locadas"], 0)
+        self.assertEqual(dashboard["motos_reservadas"], antes["reservadas"] or 0)
+        self.assertEqual(dashboard["motos_locadas"], antes["locadas"] or 0)
         pending = self.new_customer("PENDENTE")
         self.assertTrue(
             any(
@@ -1018,7 +1020,7 @@ class MySQLIntegrationTests(unittest.TestCase):
         self.call(
             "post",
             "/auth/login",
-            {"email": row["email"], "senha": "SenhaTeste123"},
+            {"email": row["email"], "senha": "F0rte!Senha2026"},
             status=401,
         )
         self.call("get", "/funcionarios/frota", headers=self.staff_headers, status=401)

@@ -78,7 +78,7 @@ class ContractSigningTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.password_hash = generate_password_hash("SenhaTeste123")
+        cls.password_hash = generate_password_hash("F0rte!Senha2026")
 
     def setUp(self):
         fixture.MySQLIntegrationTests.setUp(self)
@@ -124,7 +124,7 @@ class ContractSigningTests(unittest.TestCase):
             """INSERT INTO manutencao
                (id_motocicleta,tipo_manutencao,descricao_servico,
                 data_inicio_manutencao,quilometragem_manutencao,status_manutencao)
-               VALUES (%s,'REVISAO','Próxima revisão','2026-12-01 09:00:00',
+               VALUES (%s,'REVISAO','Próxima revisão','2099-12-01 09:00:00',
                        1000,'AGENDADA')""",
             (self.rental["id_motocicleta"],),
         )
@@ -149,7 +149,7 @@ class ContractSigningTests(unittest.TestCase):
         return {
             "sha256_documento": doc["sha256_documento"],
             "aceito": True,
-            "senha": "SenhaTeste123",
+            "senha": "F0rte!Senha2026",
             "foto_base64": base64.b64encode(stream.getvalue()).decode(),
             "assinatura_manuscrita_base64": base64.b64encode(assinatura.getvalue()).decode(),
             "localizacao": {
@@ -328,7 +328,7 @@ class ContractSigningTests(unittest.TestCase):
             (signature["id_assinatura"],),
         )
         self.assertIsNone(row["pdf_cifrado"])
-        self.assertNotIn(b"SenhaTeste123", row["evidencia_cifrada"])
+        self.assertNotIn(b"F0rte!Senha2026", row["evidencia_cifrada"])
         self.assertNotIn(b"\xff\xd8", row["foto_cifrada"])
         self.assertIsNone(
             fetch_one(
